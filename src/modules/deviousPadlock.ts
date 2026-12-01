@@ -545,6 +545,8 @@ function onAppearanceChange(source: Character, target: Character): void {
 }
 
 function checkDeviousPadlocks(sourceCharacter: Character): void {
+	if (!modStorage.deviousPadlock?.state) return;
+
 	let appearanceChanged = false;
 	let sync = false;
 
@@ -719,15 +721,22 @@ function checkDeviousPadlocks(sourceCharacter: Character): void {
 			isDeviousLock(item) &&
 			Object.values(BasePadlock).includes(item.Property?.LockedBy as BasePadlock)
 		) {
+			const groupName = item.Asset.Group.Name as AssetGroupItemName;
 			if (
 				!modStorage.deviousPadlock.itemGroups ||
-				!modStorage.deviousPadlock.itemGroups[item.Asset.Group.Name as AssetGroupItemName]
+				!modStorage.deviousPadlock.itemGroups[groupName]
 			) {
-				if (!canPutDeviousPadlock(item.Asset.Group.Name as AssetGroupItemName, sourceCharacter, Player) || deviousPadlockTriggerCooldown.state) {
-					InventoryUnlock(Player, item.Asset.Group.Name as AssetGroupItemName);
+				if (
+					!sourceCharacter ||
+					typeof sourceCharacter.MemberNumber !== "number" ||
+					!canPutDeviousPadlock(groupName, sourceCharacter, Player) ||
+					deviousPadlockTriggerCooldown.state
+				) {
+					delete item.Property.IsDeviousLock;
+					InventoryUnlock(Player, groupName);
 					appearanceChanged = true;
 				} else {
-					registerDeviousPadlockInModStorage(item.Asset.Group.Name as AssetGroupItemName, sourceCharacter.MemberNumber!);
+					registerDeviousPadlockInModStorage(groupName, sourceCharacter.MemberNumber);
 					sync = true;
 				}
 			}
@@ -902,6 +911,17 @@ export async function loadDeviousPadlock(): Promise<void> {
 		const itemGroup = modStorage.deviousPadlock.itemGroups![groupName]!;
 		const padlockSettings = getPadlockSettings(Player, groupName);
 		if (!padlockSettings) return;
+
+		// Bereinige veraltete Einträge, wenn das Item oder Schloss auf dem Server gar nicht mehr existiert
+		const currentWornItem = InventoryGet(Player, groupName);
+		const currentLockedBy = currentWornItem?.Property?.LockedBy;
+		if (!currentWornItem || !currentLockedBy || !Object.values(BasePadlock).includes(currentLockedBy as BasePadlock)) {
+			delete modStorage.deviousPadlock.itemGroups![groupName];
+			unsyncItemGroups([groupName], false);
+			needsSync = true;
+			return;
+		}
+
 		const baseLock = padlockSettings.baseLock;
 		if (
 			baseLock === BasePadlock.LOVERS &&
@@ -909,7 +929,7 @@ export async function loadDeviousPadlock(): Promise<void> {
 		) {
 			delete modStorage.deviousPadlock.itemGroups![groupName];
 			unsyncItemGroups([groupName], false);
-			syncStorage();
+			needsSync = true;
 			return;
 		}
 		if (
@@ -996,11 +1016,14 @@ export async function loadDeviousPadlock(): Promise<void> {
 		"syncPadlockConfigurations",
 		SyncPadlockMessageDto,
 		async (data: SyncPadlockMessageDto, sender) => {
+			const validGroups: AssetGroupItemName[] = [];
 			for (const groupName of data.groupNames) {
 				const result = await validatePadlockSettingsUpdate(sender, data.settings, groupName);
-				if (!result.valid) data.groupNames.splice(data.groupNames.indexOf(groupName), 1);
+				if (result.valid) validGroups.push(groupName);
 			}
-			syncPadlockConfigurationWithItemGroups(data.groupNames, data.settings);
+			if (validGroups.length > 0) {
+				syncPadlockConfigurationWithItemGroups(validGroups, data.settings);
+			}
 		}
 	);
 
@@ -1061,17 +1084,31 @@ export async function loadDeviousPadlock(): Promise<void> {
 		const item = typeof itemOrGroupName === "string" ? InventoryGet(target, itemOrGroupName) : itemOrGroupName;
 		if (isDeviousLock(item)) {
 			delete item.Property.IsDeviousLock;
+			if (target?.IsPlayer() && item?.Asset?.Group?.Name) {
+				const groupName = item.Asset.Group.Name as AssetGroupItemName;
+				if (modStorage.deviousPadlock?.itemGroups?.[groupName]) {
+					delete modStorage.deviousPadlock.itemGroups[groupName];
+					unsyncItemGroups([groupName], false);
+					syncStorage();
+				}
+			}
 		}
 		return next(args);
 	});
 
 	hookFunction("InventoryLock", HookPriority.ADD_BEHAVIOR, (args, next) => {
 		const [C, Item, Lock, MemberNumber] = args as [Character, Item | AssetGroupName, Item | AssetLockType, null | number | string];
-		if (typeof Lock === "string" && Lock === deviousPadlock.Name || typeof Lock !== "string" && Lock.Asset?.Name == deviousPadlock.Name) {
-			args[2] = Object.values(BasePadlock).includes((typeof Lock === "string" ? Lock : Lock.Asset?.Name) as BasePadlock) ? Lock : BasePadlock.EXCLUSIVE;
-			if (typeof Item === "string") return next(args);
-			Item.Property ??= {};
-			Item.Property.IsDeviousLock = true;
+		const lockName = typeof Lock === "string" ? Lock : Lock?.Asset?.Name;
+		if (lockName === deviousPadlock.Name) {
+			args[2] = BasePadlock.EXCLUSIVE;
+			const targetItem = typeof Item === "string" ? InventoryGet(C, Item) : Item;
+			if (targetItem) {
+				targetItem.Property ??= {};
+				targetItem.Property.IsDeviousLock = true;
+				if (typeof targetItem.Property.LockMessage !== "string" || !targetItem.Property.LockMessage.startsWith("\u200b")) {
+					targetItem.Property.LockMessage = "\u200b" + (targetItem.Property.LockMessage ?? "");
+				}
+			}
 		}
 		return next(args);
 	});
@@ -1105,16 +1142,13 @@ export async function loadDeviousPadlock(): Promise<void> {
 
 		if (!isBaseLock) return result;
 
-		const groupName = item.Asset?.Group?.Name as AssetGroupItemName | undefined;
 		const fromPayload = properties != null && (properties as Record<string, unknown>).IsDeviousLock === true;
 		const fromItem = item.Property.IsDeviousLock === true;
 		const fromMarker =
 			typeof item.Property.LockMessage === "string" &&
 			item.Property.LockMessage.startsWith("\u200b");
-		const fromStorage =
-			!!groupName && !!modStorage.deviousPadlock?.itemGroups?.[groupName];
 
-		if (fromPayload || fromItem || fromMarker || fromStorage) {
+		if (fromPayload || fromItem || fromMarker) {
 			item.Property.IsDeviousLock = true;
 		}
 		return result;
@@ -1139,7 +1173,7 @@ export async function loadDeviousPadlock(): Promise<void> {
 	});
 
 	hookFunction("ChatRoomCharacterItemUpdate", HookPriority.OBSERVE, (args, next) => {
-		if (remoteControlIsInteracting) return;
+		if (remoteControlIsInteracting) return next(args);
 		const ret = next(args);
 		const [target, group] = args;
 		onAppearanceChange(Player, target);
