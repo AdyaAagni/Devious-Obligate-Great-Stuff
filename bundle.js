@@ -9771,13 +9771,15 @@ One of mods you are using is using an old version of SDK. It will work for now b
   function isInFamilyOfCharacter(a, b) {
     return a.IsInFamilyOfMemberNumber(b.MemberNumber ?? -1);
   }
+  function isLoverPair(a, b) {
+    return a.IsLoverOfCharacter(b) || b.IsLoverOfCharacter(a);
+  }
   function isValidBaseLockForOwner(wearer, ownerId, baseLock) {
     if (baseLock === "ExclusivePadlock" /* EXCLUSIVE */) return true;
     if (baseLock === "LoversPadlock" /* LOVERS */) {
-      if (ownerId === wearer.MemberNumber) {
-        return (wearer.Lovership?.length ?? 0) > 0;
-      }
-      return (wearer.Lovership ?? []).some((lover) => lover.MemberNumber === ownerId);
+      const hasLovers = (wearer.Lovership?.length ?? 0) > 0;
+      if (!hasLovers) return false;
+      return ownerId === wearer.MemberNumber || (wearer.Lovership ?? []).some((lover) => lover.MemberNumber === ownerId) || wearer.Ownership?.MemberNumber === ownerId;
     }
     if (baseLock === "OwnerPadlock" /* OWNER */) {
       if (ownerId === wearer.MemberNumber) {
@@ -9786,6 +9788,27 @@ One of mods you are using is using an old version of SDK. It will work for now b
       return wearer.Ownership?.MemberNumber === ownerId;
     }
     return false;
+  }
+  function getEffectiveLockMemberNumber(wearer, ownerId, baseLock) {
+    if (baseLock === "LoversPadlock" /* LOVERS */) {
+      const lovers = wearer.Lovership ?? [];
+      if (lovers.some((lover) => lover.MemberNumber === ownerId)) {
+        return ownerId;
+      }
+      const validLover = lovers.find((lover) => typeof lover.MemberNumber === "number");
+      if (validLover && typeof validLover.MemberNumber === "number") {
+        return validLover.MemberNumber;
+      }
+    }
+    if (baseLock === "OwnerPadlock" /* OWNER */) {
+      if (wearer.Ownership?.MemberNumber === ownerId) {
+        return ownerId;
+      }
+      if (ownerId === wearer.MemberNumber && typeof wearer.Ownership?.MemberNumber === "number") {
+        return wearer.Ownership.MemberNumber;
+      }
+    }
+    return ownerId;
   }
   function resolveSafeBaseLock(wearer, ownerId, baseLock) {
     const candidate = baseLock ?? "ExclusivePadlock" /* EXCLUSIVE */;
@@ -9796,10 +9819,11 @@ One of mods you are using is using an old version of SDK. It will work for now b
   }
   function ensureValidatedDeviousLock(item, groupName, owner, requestedBaseLock) {
     let safeBaseLock = resolveSafeBaseLock(Player, owner, requestedBaseLock);
+    const effectiveLockMemberNumber = getEffectiveLockMemberNumber(Player, owner, safeBaseLock);
     item.Property ??= {};
     item.Property.IsDeviousLock = true;
     item.Property.LockedBy = safeBaseLock;
-    item.Property.LockMemberNumber = owner;
+    item.Property.LockMemberNumber = effectiveLockMemberNumber;
     item.Property.Effect ??= [];
     if (!item.Property.Effect.includes("Lock")) {
       item.Property.Effect.push("Lock");
@@ -9830,7 +9854,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
   function canUseBasePadlock(target1, target2, padlockOwner, baseLock) {
     if (target1.MemberNumber !== padlockOwner) return false;
     if (baseLock === "ExclusivePadlock" /* EXCLUSIVE */) return true;
-    if (baseLock === "LoversPadlock" /* LOVERS */) return target1.MemberNumber === target2.MemberNumber && target2.Lovership.length > 0 || target1.IsLoverOfCharacter(target2);
+    if (baseLock === "LoversPadlock" /* LOVERS */) return (target2.Lovership?.length ?? 0) > 0 && (target1.MemberNumber === target2.MemberNumber || isLoverPair(target1, target2) || target2.IsOwnedByCharacter(target1));
     if (baseLock === "OwnerPadlock" /* OWNER */) return target1.MemberNumber === target2.MemberNumber && target2.Ownership != null || target2.IsOwnedByCharacter(target1);
     return false;
   }
@@ -9853,9 +9877,9 @@ One of mods you are using is using an old version of SDK. It will work for now b
     const minimumRole = storage?.deviousPadlock?.putMinimumRole ?? 3 /* PUBLIC */;
     if (target1.MemberNumber === target2.MemberNumber) return true;
     if (minimumRole === 3 /* PUBLIC */) return true;
-    if (minimumRole === 0 /* FRIEND */) return isFriend(target1, target2) || target2.HasOnWhitelist(target1) || isInFamilyOfCharacter(target1, target2) || target1.IsLoverOfCharacter(target2) || target2.IsOwnedByCharacter(target1);
-    if (minimumRole === 1 /* WHITELIST */) return target2.HasOnWhitelist(target1) || isInFamilyOfCharacter(target1, target2) || target1.IsLoverOfCharacter(target2) || target2.IsOwnedByCharacter(target1);
-    if (minimumRole === 2 /* LOVER */) return target1.IsLoverOfCharacter(target2) || target2.IsOwnedByCharacter(target1);
+    if (minimumRole === 0 /* FRIEND */) return isFriend(target1, target2) || target2.HasOnWhitelist(target1) || isInFamilyOfCharacter(target1, target2) || isLoverPair(target1, target2) || target2.IsOwnedByCharacter(target1);
+    if (minimumRole === 1 /* WHITELIST */) return target2.HasOnWhitelist(target1) || isInFamilyOfCharacter(target1, target2) || isLoverPair(target1, target2) || target2.IsOwnedByCharacter(target1);
+    if (minimumRole === 2 /* LOVER */) return isLoverPair(target1, target2) || target2.IsOwnedByCharacter(target1);
     if (minimumRole === 4 /* OWNER */) return target2.IsOwnedByCharacter(target1);
     return false;
   }
@@ -9869,20 +9893,20 @@ One of mods you are using is using an old version of SDK. It will work for now b
     const memberNumbers = settings.memberNumbers ?? [];
     if (target1.MemberNumber === owner || target1.MemberNumber !== void 0 && memberNumbers.includes(target1.MemberNumber)) return true;
     if (minimumRole === 0 /* EVERYONE_EXCEPT_WEARER */) return target1.MemberNumber !== target2.MemberNumber;
-    if (minimumRole === 4 /* FRIEND */) return isFriend(target1, target2) || target2.HasOnWhitelist(target1) || isInFamilyOfCharacter(target1, target2) || target1.IsLoverOfCharacter(target2) || target2.IsOwnedByCharacter(target1);
-    if (minimumRole === 5 /* WHITELIST */) return target2.HasOnWhitelist(target1) || isInFamilyOfCharacter(target1, target2) || target1.IsLoverOfCharacter(target2) || target2.IsOwnedByCharacter(target1);
-    if (minimumRole === 1 /* FAMILY */) return isInFamilyOfCharacter(target1, target2) || target1.IsLoverOfCharacter(target2) || target2.IsOwnedByCharacter(target1);
-    if (minimumRole === 2 /* LOVER */) return target1.IsLoverOfCharacter(target2) || target2.IsOwnedByCharacter(target1);
+    if (minimumRole === 4 /* FRIEND */) return isFriend(target1, target2) || target2.HasOnWhitelist(target1) || isInFamilyOfCharacter(target1, target2) || isLoverPair(target1, target2) || target2.IsOwnedByCharacter(target1);
+    if (minimumRole === 5 /* WHITELIST */) return target2.HasOnWhitelist(target1) || isInFamilyOfCharacter(target1, target2) || isLoverPair(target1, target2) || target2.IsOwnedByCharacter(target1);
+    if (minimumRole === 1 /* FAMILY */) return isInFamilyOfCharacter(target1, target2) || isLoverPair(target1, target2) || target2.IsOwnedByCharacter(target1);
+    if (minimumRole === 2 /* LOVER */) return isLoverPair(target1, target2) || target2.IsOwnedByCharacter(target1);
     if (minimumRole === 3 /* OWNER */) return target2.IsOwnedByCharacter(target1);
     return true;
   }
   function canSetKeyHolderMinimumRole(target1, target2, minimumRole) {
     if (target1.MemberNumber === target2.MemberNumber) return true;
     if (minimumRole === 0 /* EVERYONE_EXCEPT_WEARER */) return true;
-    if (minimumRole === 4 /* FRIEND */) return isFriend(target1, target2) || target2.HasOnWhitelist(target1) || isInFamilyOfCharacter(target1, target2) || target1.IsLoverOfCharacter(target2) || target2.IsOwnedByCharacter(target1);
-    if (minimumRole === 5 /* WHITELIST */) return target2.HasOnWhitelist(target1) || isInFamilyOfCharacter(target1, target2) || target1.IsLoverOfCharacter(target2) || target2.IsOwnedByCharacter(target1);
-    if (minimumRole === 1 /* FAMILY */) return isInFamilyOfCharacter(target1, target2) || target1.IsLoverOfCharacter(target2) || target2.IsOwnedByCharacter(target1);
-    if (minimumRole === 2 /* LOVER */) return target1.IsLoverOfCharacter(target2) || target2.IsOwnedByCharacter(target1);
+    if (minimumRole === 4 /* FRIEND */) return isFriend(target1, target2) || target2.HasOnWhitelist(target1) || isInFamilyOfCharacter(target1, target2) || isLoverPair(target1, target2) || target2.IsOwnedByCharacter(target1);
+    if (minimumRole === 5 /* WHITELIST */) return target2.HasOnWhitelist(target1) || isInFamilyOfCharacter(target1, target2) || isLoverPair(target1, target2) || target2.IsOwnedByCharacter(target1);
+    if (minimumRole === 1 /* FAMILY */) return isInFamilyOfCharacter(target1, target2) || isLoverPair(target1, target2) || target2.IsOwnedByCharacter(target1);
+    if (minimumRole === 2 /* LOVER */) return isLoverPair(target1, target2) || target2.IsOwnedByCharacter(target1);
     if (minimumRole === 3 /* OWNER */) return target2.IsOwnedByCharacter(target1);
     return false;
   }
@@ -10193,13 +10217,14 @@ One of mods you are using is using an old version of SDK. It will work for now b
     const previousLockedBy = item.Property.LockedBy;
     const previousLockMemberNumber = item.Property.LockMemberNumber;
     const baseLock = resolveSafeBaseLock(Player, padlockSettings.owner, padlockSettings.baseLock);
+    const effectiveLockMemberNumber = getEffectiveLockMemberNumber(Player, padlockSettings.owner, baseLock);
     let changed = false;
     if (padlockSettings.baseLock && baseLock !== padlockSettings.baseLock) {
       modStorage.deviousPadlock.itemGroups[groupName].baseLock = baseLock;
       unsyncItemGroups([groupName], false);
       changed = true;
     }
-    if (previousLockedBy !== baseLock || previousLockMemberNumber !== padlockSettings.owner) {
+    if (previousLockedBy !== baseLock || previousLockMemberNumber !== effectiveLockMemberNumber) {
       const appliedBaseLock = ensureValidatedDeviousLock(item, groupName, padlockSettings.owner, baseLock);
       modStorage.deviousPadlock.itemGroups[groupName].baseLock = appliedBaseLock;
       modStorage.deviousPadlock.itemGroups[groupName].item = getSavedItemData(item);
