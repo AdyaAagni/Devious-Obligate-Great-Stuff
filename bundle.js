@@ -9511,9 +9511,9 @@ One of mods you are using is using an old version of SDK. It will work for now b
     }
   };
   var BasePadlock = /* @__PURE__ */ ((BasePadlock2) => {
+    BasePadlock2["OWNER"] = "OwnerPadlock";
     BasePadlock2["EXCLUSIVE"] = "ExclusivePadlock";
     BasePadlock2["LOVERS"] = "LoversPadlock";
-    BasePadlock2["OWNER"] = "OwnerPadlock";
     return BasePadlock2;
   })(BasePadlock || {});
   var PutPadlockMinimumRole = /* @__PURE__ */ ((PutPadlockMinimumRole3) => {
@@ -9771,10 +9771,66 @@ One of mods you are using is using an old version of SDK. It will work for now b
   function isInFamilyOfCharacter(a, b) {
     return a.IsInFamilyOfMemberNumber(b.MemberNumber ?? -1);
   }
+  function isValidBaseLockForOwner(wearer, ownerId, baseLock) {
+    if (baseLock === "ExclusivePadlock" /* EXCLUSIVE */) return true;
+    if (baseLock === "LoversPadlock" /* LOVERS */) {
+      if (ownerId === wearer.MemberNumber) {
+        return (wearer.Lovership?.length ?? 0) > 0;
+      }
+      return (wearer.Lovership ?? []).some((lover) => lover.MemberNumber === ownerId);
+    }
+    if (baseLock === "OwnerPadlock" /* OWNER */) {
+      if (ownerId === wearer.MemberNumber) {
+        return wearer.Ownership != null;
+      }
+      return wearer.Ownership?.MemberNumber === ownerId;
+    }
+    return false;
+  }
+  function resolveSafeBaseLock(wearer, ownerId, baseLock) {
+    const candidate = baseLock ?? "ExclusivePadlock" /* EXCLUSIVE */;
+    if (isValidBaseLockForOwner(wearer, ownerId, candidate)) {
+      return candidate;
+    }
+    return "ExclusivePadlock" /* EXCLUSIVE */;
+  }
+  function ensureValidatedDeviousLock(item, groupName, owner, requestedBaseLock) {
+    let safeBaseLock = resolveSafeBaseLock(Player, owner, requestedBaseLock);
+    item.Property ??= {};
+    item.Property.IsDeviousLock = true;
+    item.Property.LockedBy = safeBaseLock;
+    item.Property.LockMemberNumber = owner;
+    item.Property.Effect ??= [];
+    if (!item.Property.Effect.includes("Lock")) {
+      item.Property.Effect.push("Lock");
+    }
+    item.Property.Effect = [...new Set(item.Property.Effect)];
+    ValidationSanitizeLock(Player, item);
+    if (item.Property.LockedBy !== safeBaseLock) {
+      logger.warn(`BaseLock ${safeBaseLock} was rejected by ValidationSanitizeLock on ${groupName}, falling back to ExclusivePadlock`);
+      safeBaseLock = "ExclusivePadlock" /* EXCLUSIVE */;
+      if (modStorage.deviousPadlock.itemGroups?.[groupName]) {
+        modStorage.deviousPadlock.itemGroups[groupName].baseLock = safeBaseLock;
+      }
+      unsyncItemGroups([groupName], false);
+      item.Property.IsDeviousLock = true;
+      item.Property.LockedBy = safeBaseLock;
+      item.Property.LockMemberNumber = owner;
+      item.Property.Effect ??= [];
+      if (!item.Property.Effect.includes("Lock")) {
+        item.Property.Effect.push("Lock");
+      }
+      item.Property.Effect = [...new Set(item.Property.Effect)];
+      ValidationSanitizeLock(Player, item);
+    } else {
+      item.Property.IsDeviousLock = true;
+    }
+    return safeBaseLock;
+  }
   function canUseBasePadlock(target1, target2, padlockOwner, baseLock) {
     if (target1.MemberNumber !== padlockOwner) return false;
     if (baseLock === "ExclusivePadlock" /* EXCLUSIVE */) return true;
-    if (baseLock === "LoversPadlock" /* LOVERS */) return target1.MemberNumber === target2.MemberNumber && target2.Lovership.length > 0 || target1.IsLoverOfCharacter(target2) || target2.IsOwnedByCharacter(target1);
+    if (baseLock === "LoversPadlock" /* LOVERS */) return target1.MemberNumber === target2.MemberNumber && target2.Lovership.length > 0 || target1.IsLoverOfCharacter(target2);
     if (baseLock === "OwnerPadlock" /* OWNER */) return target1.MemberNumber === target2.MemberNumber && target2.Ownership != null || target2.IsOwnedByCharacter(target1);
     return false;
   }
@@ -9881,7 +9937,8 @@ One of mods you are using is using an old version of SDK. It will work for now b
     if (settings.unlockTime !== void 0) {
       data.unlockTime = settings.unlockTime.trim();
     }
-    if (settings.baseLock !== void 0 && canUseBasePadlock(from, Player, modStorage.deviousPadlock.itemGroups[padlockGroupName].owner, settings.baseLock)) {
+    const padlockOwner = modStorage.deviousPadlock.itemGroups[padlockGroupName].owner;
+    if (settings.baseLock !== void 0 && canUseBasePadlock(from, Player, padlockOwner, settings.baseLock) && isValidBaseLockForOwner(Player, padlockOwner, settings.baseLock)) {
       if (!(settings.baseLock === "LoversPadlock" /* LOVERS */ && Player.IsOwnedByCharacter(from) && LogQuery("BlockLoverLockOwner", "LoverRule")) && !(Player.MemberNumber === from.MemberNumber && (settings.baseLock === "OwnerPadlock" /* OWNER */ && LogQuery("BlockOwnerLockSelf", "OwnerRule") || settings.baseLock === "LoversPadlock" /* LOVERS */ && LogQuery("BlockLoverLockSelf", "LoverRule")))) data.baseLock = settings.baseLock;
     }
     if (settings.note !== void 0) {
@@ -9918,20 +9975,16 @@ One of mods you are using is using an old version of SDK. It will work for now b
     }
     if (config.baseLock !== void 0) {
       const item = InventoryGet(Player, groupName);
-      modStorage.deviousPadlock.itemGroups[groupName].baseLock = config.baseLock;
+      const owner = modStorage.deviousPadlock.itemGroups[groupName].owner;
+      const safeBaseLock = resolveSafeBaseLock(Player, owner, config.baseLock);
+      modStorage.deviousPadlock.itemGroups[groupName].baseLock = safeBaseLock;
       if (item) {
-        item.Property ??= {};
-        item.Property.IsDeviousLock = true;
-        const previousLockedBy = item.Property.LockedBy;
-        const previousLockMemberNumber = item.Property.LockMemberNumber;
-        item.Property.LockedBy = config.baseLock;
-        item.Property.LockMemberNumber = modStorage.deviousPadlock.itemGroups[groupName].owner;
-        const changed = ValidationSanitizeLock(Player, item);
-        if (changed) {
-          logger.warn("Sanitized lock properties when changing BaseLock");
-        }
+        const previousLockedBy = item.Property?.LockedBy;
+        const previousLockMemberNumber = item.Property?.LockMemberNumber;
+        const appliedBaseLock = ensureValidatedDeviousLock(item, groupName, owner, safeBaseLock);
+        modStorage.deviousPadlock.itemGroups[groupName].baseLock = appliedBaseLock;
         modStorage.deviousPadlock.itemGroups[groupName].item = getSavedItemData(item);
-        if (previousLockedBy !== item.Property.LockedBy || previousLockMemberNumber !== item.Property.LockMemberNumber) {
+        if (previousLockedBy !== item.Property?.LockedBy || previousLockMemberNumber !== item.Property?.LockMemberNumber) {
           ChatRoomCharacterUpdate(Player);
         }
       }
@@ -9970,7 +10023,12 @@ One of mods you are using is using an old version of SDK. It will work for now b
         if (!padlockSettings) continue;
         const savedItem = padlockSettings.item;
         const owner = padlockSettings.owner;
-        const basePadlock = padlockSettings.baseLock ?? "ExclusivePadlock" /* EXCLUSIVE */;
+        let basePadlock = resolveSafeBaseLock(Player, owner, padlockSettings.baseLock);
+        if (padlockSettings.baseLock && basePadlock !== padlockSettings.baseLock) {
+          modStorage.deviousPadlock.itemGroups[groupName].baseLock = basePadlock;
+          unsyncItemGroups([groupName], false);
+          sync = true;
+        }
         if (currentItem && currentItem.Property?.LockedBy === basePadlock) {
           currentItem.Property ??= {};
           if (currentItem.Property.IsDeviousLock !== true) {
@@ -10021,25 +10079,10 @@ One of mods you are using is using an old version of SDK. It will work for now b
               }
               currentItem.Property ??= {};
               applyProtectedProperties(currentItem.Property, savedItem.property);
-              currentItem.Property.IsDeviousLock = true;
-              currentItem.Property.LockedBy = basePadlock;
-              currentItem.Property.LockMemberNumber = owner;
-              currentItem.Property.Effect ??= [];
-              if (!currentItem.Property.Effect.includes("Lock")) {
-                currentItem.Property.Effect.push("Lock");
-              }
-              currentItem.Property.Effect = [...new Set(currentItem.Property.Effect)];
+              basePadlock = ensureValidatedDeviousLock(currentItem, groupName, owner, basePadlock);
               ValidationSanitizeProperties(Player, currentItem);
-              ValidationSanitizeLock(Player, currentItem);
               applyProtectedProperties(currentItem.Property, savedItem.property);
-              currentItem.Property.IsDeviousLock = true;
-              currentItem.Property.LockedBy = basePadlock;
-              currentItem.Property.LockMemberNumber = owner;
-              currentItem.Property.Effect ??= [];
-              if (!currentItem.Property.Effect.includes("Lock")) {
-                currentItem.Property.Effect.push("Lock");
-              }
-              currentItem.Property.Effect = [...new Set(currentItem.Property.Effect)];
+              basePadlock = ensureValidatedDeviousLock(currentItem, groupName, owner, basePadlock);
               newItem = currentItem;
             } else {
               const difficulty = savedAsset.Difficulty;
@@ -10047,21 +10090,10 @@ One of mods you are using is using an old version of SDK. It will work for now b
               if (!newItem) continue;
               newItem.Property ??= {};
               applyProtectedProperties(newItem.Property, savedItem.property);
-              newItem.Property.Effect ??= [];
-              if (!newItem.Property.Effect.includes("Lock")) newItem.Property.Effect.push("Lock");
-              newItem.Property.Effect = [...new Set(newItem.Property.Effect)];
-              newItem.Property.IsDeviousLock = true;
-              if (newItem.Property.LockedBy !== basePadlock) newItem.Property.LockedBy = basePadlock;
-              if (newItem.Property.LockMemberNumber !== owner) newItem.Property.LockMemberNumber = owner;
+              basePadlock = ensureValidatedDeviousLock(newItem, groupName, owner, basePadlock);
               ValidationSanitizeProperties(Player, newItem);
-              ValidationSanitizeLock(Player, newItem);
               applyProtectedProperties(newItem.Property, savedItem.property);
-              newItem.Property.IsDeviousLock = true;
-              newItem.Property.LockedBy = basePadlock;
-              newItem.Property.LockMemberNumber = owner;
-              newItem.Property.Effect ??= [];
-              if (!newItem.Property.Effect.includes("Lock")) newItem.Property.Effect.push("Lock");
-              newItem.Property.Effect = [...new Set(newItem.Property.Effect)];
+              basePadlock = ensureValidatedDeviousLock(newItem, groupName, owner, basePadlock);
             }
             const afterSaveData = getSavedItemData(newItem);
             modStorage.deviousPadlock.itemGroups[groupName].item = afterSaveData;
@@ -10158,22 +10190,20 @@ One of mods you are using is using an old version of SDK. It will work for now b
     if (!padlockSettings) return false;
     item.Property ??= {};
     item.Property.IsDeviousLock = true;
-    const baseLock = padlockSettings.baseLock ?? "ExclusivePadlock" /* EXCLUSIVE */;
+    const previousLockedBy = item.Property.LockedBy;
+    const previousLockMemberNumber = item.Property.LockMemberNumber;
+    const baseLock = resolveSafeBaseLock(Player, padlockSettings.owner, padlockSettings.baseLock);
     let changed = false;
-    if (item.Property.LockedBy !== baseLock) {
-      item.Property.LockedBy = baseLock;
+    if (padlockSettings.baseLock && baseLock !== padlockSettings.baseLock) {
+      modStorage.deviousPadlock.itemGroups[groupName].baseLock = baseLock;
+      unsyncItemGroups([groupName], false);
       changed = true;
     }
-    if (item.Property.LockMemberNumber !== padlockSettings.owner) {
-      item.Property.LockMemberNumber = padlockSettings.owner;
-      changed = true;
-    }
-    if (changed) {
-      const sanitized = ValidationSanitizeLock(Player, item);
-      if (sanitized) {
-        logger.warn("Sanitized lock properties when syncing BaseLock");
-      }
+    if (previousLockedBy !== baseLock || previousLockMemberNumber !== padlockSettings.owner) {
+      const appliedBaseLock = ensureValidatedDeviousLock(item, groupName, padlockSettings.owner, baseLock);
+      modStorage.deviousPadlock.itemGroups[groupName].baseLock = appliedBaseLock;
       modStorage.deviousPadlock.itemGroups[groupName].item = getSavedItemData(item);
+      changed = true;
     }
     return changed;
   }
@@ -10283,6 +10313,11 @@ One of mods you are using is using an old version of SDK. It will work for now b
         unsyncItemGroups([groupName], false);
         needsSync = true;
         return;
+      }
+      if (baseLock && !isValidBaseLockForOwner(Player, padlockSettings.owner, baseLock)) {
+        modStorage.deviousPadlock.itemGroups[groupName].baseLock = "ExclusivePadlock" /* EXCLUSIVE */;
+        unsyncItemGroups([groupName], false);
+        needsSync = true;
       }
       const appearanceItem = ServerBundledItemToAppearanceItem(Player.AssetFamily, {
         Name: itemGroup.item.name,
