@@ -28,9 +28,9 @@ export const deviousPadlock: AssetDefinition.Item = {
 };
 
 export enum BasePadlock {
+	OWNER = "OwnerPadlock",
 	EXCLUSIVE = "ExclusivePadlock",
 	LOVERS = "LoversPadlock",
-	OWNER = "OwnerPadlock",
 };
 
 export enum PutPadlockMinimumRole {
@@ -383,18 +383,85 @@ function isInFamilyOfCharacter(a: Character, b: Character) {
 	return a.IsInFamilyOfMemberNumber(b.MemberNumber ?? -1);
 }
 
+function isValidBaseLockForOwner(wearer: Character, ownerId: number, baseLock: BasePadlock): boolean {
+	if (baseLock === BasePadlock.EXCLUSIVE) return true;
+	if (baseLock === BasePadlock.LOVERS) {
+		if (ownerId === wearer.MemberNumber) {
+			return (wearer.Lovership?.length ?? 0) > 0;
+		}
+		return (wearer.Lovership ?? []).some((lover) => lover.MemberNumber === ownerId);
+	}
+	if (baseLock === BasePadlock.OWNER) {
+		if (ownerId === wearer.MemberNumber) {
+			return wearer.Ownership != null;
+		}
+		return wearer.Ownership?.MemberNumber === ownerId;
+	}
+	return false;
+}
+
+function resolveSafeBaseLock(wearer: Character, ownerId: number, baseLock?: BasePadlock): BasePadlock {
+	const candidate = baseLock ?? BasePadlock.EXCLUSIVE;
+	if (isValidBaseLockForOwner(wearer, ownerId, candidate)) {
+		return candidate;
+	}
+	return BasePadlock.EXCLUSIVE;
+}
+
+function ensureValidatedDeviousLock(
+	item: Item,
+	groupName: AssetGroupItemName,
+	owner: number,
+	requestedBaseLock?: BasePadlock
+): BasePadlock {
+	let safeBaseLock = resolveSafeBaseLock(Player, owner, requestedBaseLock);
+	item.Property ??= {};
+	item.Property.IsDeviousLock = true;
+	item.Property.LockedBy = safeBaseLock;
+	item.Property.LockMemberNumber = owner;
+	item.Property.Effect ??= [];
+	if (!item.Property.Effect.includes("Lock")) {
+		item.Property.Effect.push("Lock");
+	}
+	item.Property.Effect = [...new Set(item.Property.Effect)];
+
+	ValidationSanitizeLock(Player, item);
+
+	if (item.Property.LockedBy !== safeBaseLock) {
+		logger.warn(`BaseLock ${safeBaseLock} was rejected by ValidationSanitizeLock on ${groupName}, falling back to ExclusivePadlock`);
+		safeBaseLock = BasePadlock.EXCLUSIVE;
+		if (modStorage.deviousPadlock.itemGroups?.[groupName]) {
+			modStorage.deviousPadlock.itemGroups[groupName]!.baseLock = safeBaseLock;
+		}
+		unsyncItemGroups([groupName], false);
+		item.Property.IsDeviousLock = true;
+		item.Property.LockedBy = safeBaseLock;
+		item.Property.LockMemberNumber = owner;
+		item.Property.Effect ??= [];
+		if (!item.Property.Effect.includes("Lock")) {
+			item.Property.Effect.push("Lock");
+		}
+		item.Property.Effect = [...new Set(item.Property.Effect)];
+		ValidationSanitizeLock(Player, item);
+	} else {
+		item.Property.IsDeviousLock = true;
+	}
+
+	return safeBaseLock;
+}
+
 export function canUseBasePadlock(target1: Character, target2: Character, padlockOwner: number, baseLock: BasePadlock): boolean {
 	if (target1.MemberNumber !== padlockOwner) return false;
 
 	if (baseLock === BasePadlock.EXCLUSIVE) return true;
 	if (baseLock === BasePadlock.LOVERS) return (
 		(target1.MemberNumber === target2.MemberNumber && target2.Lovership.length > 0) ||
-		target1.IsLoverOfCharacter(target2) || target2.IsOwnedByCharacter(target1)
-	)
+		target1.IsLoverOfCharacter(target2)
+	);
 	if (baseLock === BasePadlock.OWNER) return (
 		(target1.MemberNumber === target2.MemberNumber && target2.Ownership != null) ||
 		target2.IsOwnedByCharacter(target1)
-	)
+	);
 	return false;
 }
 
@@ -564,7 +631,12 @@ export async function validatePadlockSettingsUpdate(from: Character, settings: D
 	if (settings.unlockTime !== undefined) {
 		data.unlockTime = settings.unlockTime.trim();
 	}
-	if (settings.baseLock !== undefined && canUseBasePadlock(from, Player, modStorage.deviousPadlock.itemGroups[padlockGroupName].owner, settings.baseLock)) {
+	const padlockOwner = modStorage.deviousPadlock.itemGroups[padlockGroupName].owner;
+	if (
+		settings.baseLock !== undefined &&
+		canUseBasePadlock(from, Player, padlockOwner, settings.baseLock) &&
+		isValidBaseLockForOwner(Player, padlockOwner, settings.baseLock)
+	) {
 		if (
 			!(settings.baseLock === BasePadlock.LOVERS && Player.IsOwnedByCharacter(from) && LogQuery("BlockLoverLockOwner", "LoverRule")) &&
 			!(Player.MemberNumber === from.MemberNumber && (
@@ -611,20 +683,16 @@ export async function changePadlockSettings(
 	}
 	if (config.baseLock !== undefined) {
 		const item = InventoryGet(Player, groupName);
-		modStorage.deviousPadlock.itemGroups[groupName].baseLock = config.baseLock;
+		const owner = modStorage.deviousPadlock.itemGroups[groupName].owner;
+		const safeBaseLock = resolveSafeBaseLock(Player, owner, config.baseLock);
+		modStorage.deviousPadlock.itemGroups[groupName].baseLock = safeBaseLock;
 		if (item) {
-			item.Property ??= {};
-			item.Property.IsDeviousLock = true;
-			const previousLockedBy = item.Property.LockedBy;
-			const previousLockMemberNumber = item.Property.LockMemberNumber;
-			item.Property.LockedBy = config.baseLock;
-			item.Property.LockMemberNumber = modStorage.deviousPadlock.itemGroups[groupName].owner;
-			const changed = ValidationSanitizeLock(Player, item);
-			if (changed) {
-				logger.warn("Sanitized lock properties when changing BaseLock");
-			}
+			const previousLockedBy = item.Property?.LockedBy;
+			const previousLockMemberNumber = item.Property?.LockMemberNumber;
+			const appliedBaseLock = ensureValidatedDeviousLock(item, groupName, owner, safeBaseLock);
+			modStorage.deviousPadlock.itemGroups[groupName].baseLock = appliedBaseLock;
 			modStorage.deviousPadlock.itemGroups[groupName].item = getSavedItemData(item);
-			if (previousLockedBy !== item.Property.LockedBy || previousLockMemberNumber !== item.Property.LockMemberNumber) {
+			if (previousLockedBy !== item.Property?.LockedBy || previousLockMemberNumber !== item.Property?.LockMemberNumber) {
 				ChatRoomCharacterUpdate(Player);
 			}
 		}
@@ -670,7 +738,12 @@ function checkDeviousPadlocks(sourceCharacter: Character): void {
 
 			const savedItem = padlockSettings.item;
 			const owner = padlockSettings.owner;
-			const basePadlock = padlockSettings.baseLock ?? BasePadlock.EXCLUSIVE;
+			let basePadlock = resolveSafeBaseLock(Player, owner, padlockSettings.baseLock);
+			if (padlockSettings.baseLock && basePadlock !== padlockSettings.baseLock) {
+				modStorage.deviousPadlock.itemGroups[groupName]!.baseLock = basePadlock;
+				unsyncItemGroups([groupName], false);
+				sync = true;
+			}
 
 			if (currentItem && currentItem.Property?.LockedBy === basePadlock) {
 				currentItem.Property ??= {};
@@ -737,28 +810,10 @@ function checkDeviousPadlocks(sourceCharacter: Character): void {
 
 						applyProtectedProperties(currentItem.Property, savedItem.property);
 
-						currentItem.Property.IsDeviousLock = true;
-						currentItem.Property.LockedBy = basePadlock;
-						currentItem.Property.LockMemberNumber = owner;
-						currentItem.Property.Effect ??= [];
-						if (!currentItem.Property.Effect.includes("Lock")) {
-							currentItem.Property.Effect.push("Lock");
-						}
-						currentItem.Property.Effect = [...new Set(currentItem.Property.Effect)];
-
+						basePadlock = ensureValidatedDeviousLock(currentItem, groupName, owner, basePadlock);
 						ValidationSanitizeProperties(Player, currentItem);
-						ValidationSanitizeLock(Player, currentItem);
-
 						applyProtectedProperties(currentItem.Property, savedItem.property);
-
-						currentItem.Property.IsDeviousLock = true;
-						currentItem.Property.LockedBy = basePadlock;
-						currentItem.Property.LockMemberNumber = owner;
-						currentItem.Property.Effect ??= [];
-						if (!currentItem.Property.Effect.includes("Lock")) {
-							currentItem.Property.Effect.push("Lock");
-						}
-						currentItem.Property.Effect = [...new Set(currentItem.Property.Effect)];
+						basePadlock = ensureValidatedDeviousLock(currentItem, groupName, owner, basePadlock);
 
 						newItem = currentItem;
 					} else {
@@ -768,23 +823,10 @@ function checkDeviousPadlocks(sourceCharacter: Character): void {
 
 						newItem.Property ??= {};
 						applyProtectedProperties(newItem.Property, savedItem.property);
-						newItem.Property.Effect ??= [];
-						if (!newItem.Property.Effect.includes("Lock")) newItem.Property.Effect.push("Lock");
-						newItem.Property.Effect = [...new Set(newItem.Property.Effect)];
-						newItem.Property.IsDeviousLock = true;
-						if (newItem.Property.LockedBy !== basePadlock) newItem.Property.LockedBy = basePadlock;
-						if (newItem.Property.LockMemberNumber !== owner) newItem.Property.LockMemberNumber = owner;
-
+						basePadlock = ensureValidatedDeviousLock(newItem, groupName, owner, basePadlock);
 						ValidationSanitizeProperties(Player, newItem);
-						ValidationSanitizeLock(Player, newItem);
-
 						applyProtectedProperties(newItem.Property, savedItem.property);
-						newItem.Property.IsDeviousLock = true;
-						newItem.Property.LockedBy = basePadlock;
-						newItem.Property.LockMemberNumber = owner;
-						newItem.Property.Effect ??= [];
-						if (!newItem.Property.Effect.includes("Lock")) newItem.Property.Effect.push("Lock");
-						newItem.Property.Effect = [...new Set(newItem.Property.Effect)];
+						basePadlock = ensureValidatedDeviousLock(newItem, groupName, owner, basePadlock);
 					}
 
 					const afterSaveData = getSavedItemData(newItem);
@@ -902,22 +944,20 @@ function applyEffectiveBaseLockToPadlock(groupName: AssetGroupItemName): boolean
 	if (!padlockSettings) return false;
 	item.Property ??= {};
 	item.Property.IsDeviousLock = true;
-	const baseLock = padlockSettings.baseLock ?? BasePadlock.EXCLUSIVE;
+	const previousLockedBy = item.Property.LockedBy;
+	const previousLockMemberNumber = item.Property.LockMemberNumber;
+	const baseLock = resolveSafeBaseLock(Player, padlockSettings.owner, padlockSettings.baseLock);
 	let changed = false;
-	if (item.Property.LockedBy !== baseLock) {
-		item.Property.LockedBy = baseLock;
+	if (padlockSettings.baseLock && baseLock !== padlockSettings.baseLock) {
+		modStorage.deviousPadlock.itemGroups![groupName]!.baseLock = baseLock;
+		unsyncItemGroups([groupName], false);
 		changed = true;
 	}
-	if (item.Property.LockMemberNumber !== padlockSettings.owner) {
-		item.Property.LockMemberNumber = padlockSettings.owner;
-		changed = true;
-	}
-	if (changed) {
-		const sanitized = ValidationSanitizeLock(Player, item);
-		if (sanitized) {
-			logger.warn("Sanitized lock properties when syncing BaseLock");
-		}
+	if (previousLockedBy !== baseLock || previousLockMemberNumber !== padlockSettings.owner) {
+		const appliedBaseLock = ensureValidatedDeviousLock(item, groupName, padlockSettings.owner, baseLock);
+		modStorage.deviousPadlock.itemGroups![groupName]!.baseLock = appliedBaseLock;
 		modStorage.deviousPadlock.itemGroups![groupName]!.item = getSavedItemData(item);
+		changed = true;
 	}
 	return changed;
 }
@@ -1047,6 +1087,11 @@ export async function loadDeviousPadlock(): Promise<void> {
 			unsyncItemGroups([groupName], false);
 			needsSync = true;
 			return;
+		}
+		if (baseLock && !isValidBaseLockForOwner(Player, padlockSettings.owner, baseLock)) {
+			modStorage.deviousPadlock.itemGroups![groupName]!.baseLock = BasePadlock.EXCLUSIVE;
+			unsyncItemGroups([groupName], false);
+			needsSync = true;
 		}
 		const appearanceItem = ServerBundledItemToAppearanceItem(Player.AssetFamily, {
 			Name: itemGroup.item.name,
