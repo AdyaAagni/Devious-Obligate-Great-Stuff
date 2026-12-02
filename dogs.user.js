@@ -1,17 +1,22 @@
 // ==UserScript==
-// @name DOGS
-// @namespace https://www.bondageprojects.com/
-// @version 1.0.3
-// @description Devious Obligate Great Stuff
-// @author Zoi
-// @match https://*.bondageprojects.elementfx.com/*
-// @match https://*.bondage-europe.com/*
-// @match https://*.bondageeurope.com/*
-// @match https://*.bondageprojects.com/*
-// @run-at document-end
-// @grant none
+// @name         DOGS (Repariert)
+// @namespace    https://www.bondageprojects.com/
+// @version      2.3.2-fix
+// @description  Lädt die reparierte Version von DOGS für Bondage Club
+// @author       AdyaAagni
+// @match        https://bondageprojects.elementfx.com/*
+// @match        https://www.bondageprojects.elementfx.com/*
+// @match        https://bondage-europe.com/*
+// @match        https://www.bondage-europe.com/*
+// @match        https://bondage-asia.com/*
+// @match        https://www.bondage-asia.com/*
+// @run-at       document-end
+// @grant        none
 // ==/UserScript==
 
-(function(){let n=document.createElement("script");n.setAttribute("language","JavaScript");n.setAttribute("crossorigin","anonymous");n.setAttribute("src","https://furryzoi.github.io/Devious-Obligate-Great-Stuff/bundle.js");n.onload=()=>n.remove();document.head.appendChild(n);})();
-
-
+(function () {
+    "use strict";
+    const script = document.createElement("script");
+    script.src = "https://adyaaagni.github.io/Devious-Obligate-Great-Stuff/bundle.js?t=" + Date.now();
+    document.head.appendChild(script);
+})();
