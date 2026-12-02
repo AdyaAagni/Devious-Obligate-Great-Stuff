@@ -383,13 +383,20 @@ function isInFamilyOfCharacter(a: Character, b: Character) {
 	return a.IsInFamilyOfMemberNumber(b.MemberNumber ?? -1);
 }
 
+function isLoverPair(a: Character, b: Character): boolean {
+	return a.IsLoverOfCharacter(b) || b.IsLoverOfCharacter(a);
+}
+
 function isValidBaseLockForOwner(wearer: Character, ownerId: number, baseLock: BasePadlock): boolean {
 	if (baseLock === BasePadlock.EXCLUSIVE) return true;
 	if (baseLock === BasePadlock.LOVERS) {
-		if (ownerId === wearer.MemberNumber) {
-			return (wearer.Lovership?.length ?? 0) > 0;
-		}
-		return (wearer.Lovership ?? []).some((lover) => lover.MemberNumber === ownerId);
+		const hasLovers = (wearer.Lovership?.length ?? 0) > 0;
+		if (!hasLovers) return false;
+		return (
+			ownerId === wearer.MemberNumber ||
+			(wearer.Lovership ?? []).some((lover) => lover.MemberNumber === ownerId) ||
+			wearer.Ownership?.MemberNumber === ownerId
+		);
 	}
 	if (baseLock === BasePadlock.OWNER) {
 		if (ownerId === wearer.MemberNumber) {
@@ -398,6 +405,28 @@ function isValidBaseLockForOwner(wearer: Character, ownerId: number, baseLock: B
 		return wearer.Ownership?.MemberNumber === ownerId;
 	}
 	return false;
+}
+
+function getEffectiveLockMemberNumber(wearer: Character, ownerId: number, baseLock: BasePadlock): number {
+	if (baseLock === BasePadlock.LOVERS) {
+		const lovers = wearer.Lovership ?? [];
+		if (lovers.some((lover) => lover.MemberNumber === ownerId)) {
+			return ownerId;
+		}
+		const validLover = lovers.find((lover) => typeof lover.MemberNumber === "number");
+		if (validLover && typeof validLover.MemberNumber === "number") {
+			return validLover.MemberNumber;
+		}
+	}
+	if (baseLock === BasePadlock.OWNER) {
+		if (wearer.Ownership?.MemberNumber === ownerId) {
+			return ownerId;
+		}
+		if (ownerId === wearer.MemberNumber && typeof wearer.Ownership?.MemberNumber === "number") {
+			return wearer.Ownership.MemberNumber;
+		}
+	}
+	return ownerId;
 }
 
 function resolveSafeBaseLock(wearer: Character, ownerId: number, baseLock?: BasePadlock): BasePadlock {
@@ -415,10 +444,11 @@ function ensureValidatedDeviousLock(
 	requestedBaseLock?: BasePadlock
 ): BasePadlock {
 	let safeBaseLock = resolveSafeBaseLock(Player, owner, requestedBaseLock);
+	const effectiveLockMemberNumber = getEffectiveLockMemberNumber(Player, owner, safeBaseLock);
 	item.Property ??= {};
 	item.Property.IsDeviousLock = true;
 	item.Property.LockedBy = safeBaseLock;
-	item.Property.LockMemberNumber = owner;
+	item.Property.LockMemberNumber = effectiveLockMemberNumber;
 	item.Property.Effect ??= [];
 	if (!item.Property.Effect.includes("Lock")) {
 		item.Property.Effect.push("Lock");
@@ -455,8 +485,11 @@ export function canUseBasePadlock(target1: Character, target2: Character, padloc
 
 	if (baseLock === BasePadlock.EXCLUSIVE) return true;
 	if (baseLock === BasePadlock.LOVERS) return (
-		(target1.MemberNumber === target2.MemberNumber && target2.Lovership.length > 0) ||
-		target1.IsLoverOfCharacter(target2)
+		(target2.Lovership?.length ?? 0) > 0 && (
+			target1.MemberNumber === target2.MemberNumber ||
+			isLoverPair(target1, target2) ||
+			target2.IsOwnedByCharacter(target1)
+		)
 	);
 	if (baseLock === BasePadlock.OWNER) return (
 		(target1.MemberNumber === target2.MemberNumber && target2.Ownership != null) ||
@@ -488,16 +521,16 @@ export function canPutDeviousPadlock(groupName: AssetGroupItemName, target1: Cha
 	if (minimumRole === PutPadlockMinimumRole.FRIEND) return (
 		isFriend(target1, target2) ||
 		target2.HasOnWhitelist(target1) ||
-		isInFamilyOfCharacter(target1, target2) || target1.IsLoverOfCharacter(target2) ||
+		isInFamilyOfCharacter(target1, target2) || isLoverPair(target1, target2) ||
 		target2.IsOwnedByCharacter(target1)
 	);
 	if (minimumRole === PutPadlockMinimumRole.WHITELIST) return (
 		target2.HasOnWhitelist(target1) ||
-		isInFamilyOfCharacter(target1, target2) || target1.IsLoverOfCharacter(target2) ||
+		isInFamilyOfCharacter(target1, target2) || isLoverPair(target1, target2) ||
 		target2.IsOwnedByCharacter(target1)
 	);
 	if (minimumRole === PutPadlockMinimumRole.LOVER) return (
-		target1.IsLoverOfCharacter(target2) || target2.IsOwnedByCharacter(target1)
+		isLoverPair(target1, target2) || target2.IsOwnedByCharacter(target1)
 	);
 	if (minimumRole === PutPadlockMinimumRole.OWNER) return target2.IsOwnedByCharacter(target1);
 	return false;
@@ -516,19 +549,19 @@ export function hasKeyToPadlock(groupName: AssetGroupItemName, target1: Characte
 	if (minimumRole === KeyHolderMinimumRole.FRIEND) return (
 		isFriend(target1, target2) ||
 		target2.HasOnWhitelist(target1) ||
-		isInFamilyOfCharacter(target1, target2) || target1.IsLoverOfCharacter(target2) ||
+		isInFamilyOfCharacter(target1, target2) || isLoverPair(target1, target2) ||
 		target2.IsOwnedByCharacter(target1)
 	);
 	if (minimumRole === KeyHolderMinimumRole.WHITELIST) return (
 		target2.HasOnWhitelist(target1) ||
-		isInFamilyOfCharacter(target1, target2) || target1.IsLoverOfCharacter(target2) ||
+		isInFamilyOfCharacter(target1, target2) || isLoverPair(target1, target2) ||
 		target2.IsOwnedByCharacter(target1)
 	);
 	if (minimumRole === KeyHolderMinimumRole.FAMILY) return (
-		isInFamilyOfCharacter(target1, target2) || target1.IsLoverOfCharacter(target2) ||
+		isInFamilyOfCharacter(target1, target2) || isLoverPair(target1, target2) ||
 		target2.IsOwnedByCharacter(target1)
 	);
-	if (minimumRole === KeyHolderMinimumRole.LOVER) return target1.IsLoverOfCharacter(target2) || target2.IsOwnedByCharacter(target1);
+	if (minimumRole === KeyHolderMinimumRole.LOVER) return isLoverPair(target1, target2) || target2.IsOwnedByCharacter(target1);
 	if (minimumRole === KeyHolderMinimumRole.OWNER) return target2.IsOwnedByCharacter(target1);
 	return true;
 }
@@ -539,19 +572,19 @@ export function canSetKeyHolderMinimumRole(target1: Character, target2: Characte
 	if (minimumRole === KeyHolderMinimumRole.FRIEND) return (
 		isFriend(target1, target2) ||
 		target2.HasOnWhitelist(target1) ||
-		isInFamilyOfCharacter(target1, target2) || target1.IsLoverOfCharacter(target2) ||
+		isInFamilyOfCharacter(target1, target2) || isLoverPair(target1, target2) ||
 		target2.IsOwnedByCharacter(target1)
 	);
 	if (minimumRole === KeyHolderMinimumRole.WHITELIST) return (
 		target2.HasOnWhitelist(target1) ||
-		isInFamilyOfCharacter(target1, target2) || target1.IsLoverOfCharacter(target2) ||
+		isInFamilyOfCharacter(target1, target2) || isLoverPair(target1, target2) ||
 		target2.IsOwnedByCharacter(target1)
 	);
 	if (minimumRole === KeyHolderMinimumRole.FAMILY) return (
-		isInFamilyOfCharacter(target1, target2) || target1.IsLoverOfCharacter(target2) ||
+		isInFamilyOfCharacter(target1, target2) || isLoverPair(target1, target2) ||
 		target2.IsOwnedByCharacter(target1)
 	);
-	if (minimumRole === KeyHolderMinimumRole.LOVER) return target1.IsLoverOfCharacter(target2) || target2.IsOwnedByCharacter(target1);
+	if (minimumRole === KeyHolderMinimumRole.LOVER) return isLoverPair(target1, target2) || target2.IsOwnedByCharacter(target1);
 	if (minimumRole === KeyHolderMinimumRole.OWNER) return target2.IsOwnedByCharacter(target1);
 	return false;
 }
@@ -947,13 +980,14 @@ function applyEffectiveBaseLockToPadlock(groupName: AssetGroupItemName): boolean
 	const previousLockedBy = item.Property.LockedBy;
 	const previousLockMemberNumber = item.Property.LockMemberNumber;
 	const baseLock = resolveSafeBaseLock(Player, padlockSettings.owner, padlockSettings.baseLock);
+	const effectiveLockMemberNumber = getEffectiveLockMemberNumber(Player, padlockSettings.owner, baseLock);
 	let changed = false;
 	if (padlockSettings.baseLock && baseLock !== padlockSettings.baseLock) {
 		modStorage.deviousPadlock.itemGroups![groupName]!.baseLock = baseLock;
 		unsyncItemGroups([groupName], false);
 		changed = true;
 	}
-	if (previousLockedBy !== baseLock || previousLockMemberNumber !== padlockSettings.owner) {
+	if (previousLockedBy !== baseLock || previousLockMemberNumber !== effectiveLockMemberNumber) {
 		const appliedBaseLock = ensureValidatedDeviousLock(item, groupName, padlockSettings.owner, baseLock);
 		modStorage.deviousPadlock.itemGroups![groupName]!.baseLock = appliedBaseLock;
 		modStorage.deviousPadlock.itemGroups![groupName]!.item = getSavedItemData(item);
