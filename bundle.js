@@ -10173,7 +10173,11 @@ One of mods you are using is using an old version of SDK. It will work for now b
     }
     if (appearanceChanged) {
       CharacterRefresh(Player, true);
-      ChatRoomCharacterUpdate(Player);
+      if (ServerPlayerIsInChatRoom()) {
+        ChatRoomCharacterUpdate(Player);
+      } else if (typeof ServerPlayerAppearanceSync === "function") {
+        ServerPlayerAppearanceSync();
+      }
     }
   }
   function checkDeviousPadlocksTimers() {
@@ -10318,14 +10322,6 @@ One of mods you are using is using an old version of SDK. It will work for now b
       const itemGroup = modStorage.deviousPadlock.itemGroups[groupName];
       const padlockSettings = getPadlockSettings(Player, groupName);
       if (!padlockSettings) return;
-      const currentWornItem = InventoryGet(Player, groupName);
-      const currentLockedBy = currentWornItem?.Property?.LockedBy;
-      if (!currentWornItem || !currentLockedBy || !Object.values(BasePadlock).includes(currentLockedBy)) {
-        delete modStorage.deviousPadlock.itemGroups[groupName];
-        unsyncItemGroups([groupName], false);
-        needsSync = true;
-        return;
-      }
       const baseLock = padlockSettings.baseLock;
       if (baseLock === "LoversPadlock" /* LOVERS */ && Player.Lovership.length === 0) {
         delete modStorage.deviousPadlock.itemGroups[groupName];
@@ -10499,7 +10495,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
         delete item.Property.IsDeviousLock;
         if (target?.IsPlayer() && item?.Asset?.Group?.Name) {
           const groupName = item.Asset.Group.Name;
-          if (modStorage.deviousPadlock?.itemGroups?.[groupName]) {
+          if (modStorage.deviousPadlock?.itemGroups?.[groupName] && hasKeyToPadlock(groupName, Player, Player)) {
             delete modStorage.deviousPadlock.itemGroups[groupName];
             unsyncItemGroups([groupName], false);
             syncStorage();
@@ -10576,6 +10572,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
       if (Array.isArray(ChatRoomCharacter)) {
         ChatRoomCharacter.forEach((c) => syncRemoteDeviousLockFlags(c));
       }
+      checkDeviousPadlocks(Player);
       return ret;
     });
     hookFunction("ChatRoomCharacterItemUpdate", HookPriority.OBSERVE, (args, next) => {
