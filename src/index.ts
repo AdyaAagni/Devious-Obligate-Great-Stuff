@@ -3,10 +3,9 @@ import { initStorage, modStorage, syncStorage } from "modules/storage";
 import { loadRemoteControl } from "modules/remoteControl";
 import { loadSettingsMenu } from "modules/settingsMenu";
 import { loadDeviousPadlock } from "modules/deviousPadlock";
-import { isVersionNewer, bootstrap, ModData, waitFor, MOD_DATA } from "zois-core";
+import { bootstrap, ModData, waitFor, MOD_DATA } from "zois-core";
 import { toastsManager } from "zois-core/toasts";
 import { messagesManager } from "zois-core/messaging";
-import { version } from "../package.json";
 import { DeviousPadlockSubscreen } from "./subscreens/deviousPadlockSubscreen";
 import { MainSubscreen } from "subscreens/mainSubscreen";
 import { RemoteControlSubscreen } from "subscreens/remoteControlSubscreen";
@@ -18,13 +17,20 @@ import { getText } from "zois-core/localization";
 import changelog from "../changelog.json";
 import { showChangelogModal } from "zois-core/changelogs";
 
+const MOD_VERSION = "Experimental 1.0";
+const experimentalChangelog = (
+    changelog && typeof changelog === "object" && !Array.isArray(changelog) && "version" in changelog
+        ? { ...changelog, version: MOD_VERSION }
+        : changelog
+) as NonNullable<ModData["changelog"]>["data"];
+
 let hasInitialized = false;
 
 bootstrap({
     name: "DOGS",
     fullName: "Devious Obligate Great Stuff",
     key: "DOGS",
-    version,
+    version: MOD_VERSION,
     repository: GITHUB_REPO_URL,
     fontFamily: CommonGetFontName(),
     subscreens: {
@@ -41,7 +47,7 @@ bootstrap({
         translationsFolderPath: IS_DEV ? `http://localhost:8000/localization` : "https://furryzoi.github.io/Devious-Obligate-Great-Stuff/localization"
     },
     changelog: {
-        data: changelog as NonNullable<ModData["changelog"]>["data"]
+        data: experimentalChangelog
     },
     onReady: initializeDOGS
 });
@@ -55,20 +61,20 @@ function initializeDOGS(): void {
     loadDialogs();
     loadRemoteControl();
     void loadDeviousPadlock();
-    logger.log(`Ready! v${version}`);
+    logger.log(`Ready! ${MOD_VERSION}`);
     toastsManager.success({
         title: getText(`toasts.mod_loaded`, { name: "DOGS" }),
-        message: `v${version}`,
+        message: MOD_VERSION,
         duration: 4000
     });
 
-    if (isVersionNewer(MOD_DATA.version, modStorage.version)) {
+    if (modStorage.version !== MOD_DATA.version) {
         waitFor(() => !!document.getElementById("InputChat")).then(() => {
-            modStorage.version = version;
+            modStorage.version = MOD_DATA.version;
             syncStorage();
             const text = document.createElement("p");
             text.style.margin = "0";
-            text.textContent = "DOGS was updated, click here to read changelog"
+            text.textContent = `DOGS (${MOD_VERSION}) was updated, click here to read changelog`;
             text.onclick = showChangelogModal;
             messagesManager.sendLocal(text);
         });
