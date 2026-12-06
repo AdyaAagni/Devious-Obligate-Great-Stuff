@@ -9776,37 +9776,50 @@ One of mods you are using is using an old version of SDK. It will work for now b
   function isLoverPair(a, b) {
     return a.IsLoverOfCharacter(b) || b.IsLoverOfCharacter(a);
   }
+  function getLoverMemberNumbers(character) {
+    const numbers = /* @__PURE__ */ new Set();
+    const charWithHelper = character;
+    if (typeof charWithHelper.GetLoversNumbers === "function") {
+      try {
+        for (const num of charWithHelper.GetLoversNumbers()) {
+          const parsed = typeof num === "number" ? num : Number(num);
+          if (Number.isInteger(parsed)) {
+            numbers.add(parsed);
+          }
+        }
+      } catch {
+      }
+    }
+    for (const lover of character.Lovership ?? []) {
+      const parsed = typeof lover?.MemberNumber === "number" ? lover.MemberNumber : Number(lover?.MemberNumber);
+      if (Number.isInteger(parsed)) {
+        numbers.add(parsed);
+      }
+    }
+    return [...numbers];
+  }
   function isValidBaseLockForOwner(wearer, ownerId, baseLock) {
     if (baseLock === "ExclusivePadlock" /* EXCLUSIVE */) return true;
     if (baseLock === "LoversPadlock" /* LOVERS */) {
-      const hasLovers = (wearer.Lovership?.length ?? 0) > 0;
-      if (!hasLovers) return false;
-      return ownerId === wearer.MemberNumber || (wearer.Lovership ?? []).some((lover) => lover.MemberNumber === ownerId) || wearer.Ownership?.MemberNumber === ownerId;
+      return getLoverMemberNumbers(wearer).length > 0;
     }
     if (baseLock === "OwnerPadlock" /* OWNER */) {
-      if (ownerId === wearer.MemberNumber) {
-        return wearer.Ownership != null;
-      }
-      return wearer.Ownership?.MemberNumber === ownerId;
+      return wearer.Ownership != null && typeof wearer.Ownership.MemberNumber === "number";
     }
     return false;
   }
   function getEffectiveLockMemberNumber(wearer, ownerId, baseLock) {
     if (baseLock === "LoversPadlock" /* LOVERS */) {
-      const lovers = wearer.Lovership ?? [];
-      if (lovers.some((lover) => lover.MemberNumber === ownerId)) {
+      const loverNumbers = getLoverMemberNumbers(wearer);
+      if (loverNumbers.includes(ownerId)) {
         return ownerId;
       }
-      const validLover = lovers.find((lover) => typeof lover.MemberNumber === "number");
-      if (validLover && typeof validLover.MemberNumber === "number") {
-        return validLover.MemberNumber;
+      if (loverNumbers.length > 0) {
+        return loverNumbers[0];
       }
     }
     if (baseLock === "OwnerPadlock" /* OWNER */) {
-      if (wearer.Ownership?.MemberNumber === ownerId) {
-        return ownerId;
-      }
-      if (ownerId === wearer.MemberNumber && typeof wearer.Ownership?.MemberNumber === "number") {
+      if (typeof wearer.Ownership?.MemberNumber === "number") {
         return wearer.Ownership.MemberNumber;
       }
     }
@@ -9854,10 +9867,17 @@ One of mods you are using is using an old version of SDK. It will work for now b
     return safeBaseLock;
   }
   function canUseBasePadlock(target1, target2, padlockOwner, baseLock) {
-    if (target1.MemberNumber !== padlockOwner) return false;
+    const isWearerOwner = target2.IsOwnedByCharacter(target1);
+    if (target1.MemberNumber !== padlockOwner && !isWearerOwner) return false;
     if (baseLock === "ExclusivePadlock" /* EXCLUSIVE */) return true;
-    if (baseLock === "LoversPadlock" /* LOVERS */) return (target2.Lovership?.length ?? 0) > 0 && (target1.MemberNumber === target2.MemberNumber || isLoverPair(target1, target2) || target2.IsOwnedByCharacter(target1));
-    if (baseLock === "OwnerPadlock" /* OWNER */) return target1.MemberNumber === target2.MemberNumber && target2.Ownership != null || target2.IsOwnedByCharacter(target1);
+    if (baseLock === "LoversPadlock" /* LOVERS */) {
+      if (isWearerOwner) return true;
+      const hasLovers = getLoverMemberNumbers(target2).length > 0 || (target2.Lovership?.length ?? 0) > 0;
+      return target1.MemberNumber === target2.MemberNumber && hasLovers || isLoverPair(target1, target2);
+    }
+    if (baseLock === "OwnerPadlock" /* OWNER */) {
+      return target1.MemberNumber === target2.MemberNumber && target2.Ownership != null || isWearerOwner;
+    }
     return false;
   }
   function basePadlockMinimumRole(baseLock, currentMinimumRole) {
@@ -10356,7 +10376,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
       const padlockSettings = getPadlockSettings(Player, groupName);
       if (!padlockSettings) return;
       const baseLock = padlockSettings.baseLock;
-      if (baseLock === "LoversPadlock" /* LOVERS */ && Player.Lovership.length === 0) {
+      if (baseLock === "LoversPadlock" /* LOVERS */ && getLoverMemberNumbers(Player).length === 0 && (Player.Lovership?.length ?? 0) === 0) {
         delete modStorage.deviousPadlock.itemGroups[groupName];
         unsyncItemGroups([groupName], false);
         needsSync = true;
