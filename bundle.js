@@ -9527,138 +9527,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
   var hasLoadedDeviousPadlock = false;
   var isOpeningInspectScreen = false;
   var isCheckingDeviousPadlocks = false;
-  var pendingCheckTimer = null;
-  var pendingCheckSource = null;
-  var pendingCheckForceRestore = false;
-  var curseModWaitTimer = null;
-  var lastCurseWakeupTime = 0;
-  var SLOT_CONFLICT_WINDOW_MS = 45e3;
-  var SLOT_RAPID_BOUNCE_MS = 25e3;
-  var CURSE_WAKEUP_HARMONIZE_WINDOW_MS = 25e3;
-  var BCX_MAX_LOAD_WAIT_MS = 15e3;
-  var BCX_SETTLE_DELAY_MS = 5e3;
-  var GLOBAL_RESTORE_WINDOW_MS = 2e4;
-  var GLOBAL_RESTORE_MAX_BATCHES = 3;
-  var slotConflictStates = /* @__PURE__ */ new Map();
-  var globalRestoreBatchTimes = [];
   var pendingRemoteDeviousPadlocks = /* @__PURE__ */ new Map();
-  function isBcxRuntimeReady() {
-    const win = window;
-    return Boolean(win.bcx || win.BCX);
-  }
-  function isBcxOrCurseModExpected() {
-    const win = window;
-    const playerAny = Player;
-    if (win.bcx || win.BCX || win.bcplus || win.BCPlus || playerAny?.OnlineSharedSettings?.BCX || playerAny?.OnlineSettings?.BCX || playerAny?.ExtensionSettings?.BCX) {
-      return true;
-    }
-    if (typeof document !== "undefined") {
-      const scripts = Array.from(document.querySelectorAll("script[src]"));
-      if (scripts.some((s) => {
-        const src = (s.getAttribute("src") ?? "").toLowerCase();
-        return src.includes("bcx") || src.includes("bondage-club-extended");
-      })) {
-        return true;
-      }
-    }
-    return false;
-  }
-  function hasCurseModActive() {
-    return isBcxOrCurseModExpected();
-  }
-  function isCurseWakeupPayload(data) {
-    if (!CommonIsObject(data)) return false;
-    const record = data;
-    const content = typeof record.Content === "string" ? record.Content : "";
-    const dictionary = Array.isArray(record.Dictionary) ? record.Dictionary : [];
-    if (content === "BCX_PLAYER_CUSTOM_DIALOG" && dictionary.length === 0) {
-      return true;
-    }
-    const textParts = [content];
-    for (const entry of dictionary) {
-      if (CommonIsObject(entry)) {
-        const e = entry;
-        if (typeof e.Text === "string") textParts.push(e.Text);
-        if (typeof e.Tag === "string") textParts.push(e.Tag);
-      }
-    }
-    const combined = textParts.join(" ").toLowerCase();
-    if (combined.includes("bcx_player_custom_dialog") && (combined.includes("curse") || combined.includes("wake up") || combined.includes("undoes"))) {
-      return true;
-    }
-    if (combined.includes("curses on") && (combined.includes("wake up") || combined.includes("undoes"))) {
-      return true;
-    }
-    if (combined.includes("curse on") && combined.includes("wakes up")) {
-      return true;
-    }
-    return false;
-  }
-  function onCurseWakeupDetected() {
-    lastCurseWakeupTime = Date.now();
-    if (curseModWaitTimer !== null) {
-      window.clearInterval(curseModWaitTimer);
-      curseModWaitTimer = null;
-    }
-    logger.log("DOGS detected BCX/curse wakeup - deferring check to harmonize cleanly");
-    scheduleCheckDeviousPadlocks(Player, 2200, false);
-  }
-  function sendLocalConflictNotice(groupName, message) {
-    const state = slotConflictStates.get(groupName);
-    const now = Date.now();
-    if (state && now - state.lastNoticeTime < 6e4) return;
-    if (state) state.lastNoticeTime = now;
-    try {
-      const text = document.createElement("p");
-      text.style.margin = "0";
-      text.textContent = message;
-      messagesManager.sendLocal(text);
-    } catch {
-      logger.warn(message);
-    }
-  }
-  function scheduleCheckDeviousPadlocks(source, delayMs = 350, forceRestore = false) {
-    if (!source.IsPlayer() || !pendingCheckSource) {
-      pendingCheckSource = source;
-    }
-    pendingCheckForceRestore = pendingCheckForceRestore || forceRestore;
-    if (pendingCheckTimer !== null) {
-      window.clearTimeout(pendingCheckTimer);
-    }
-    pendingCheckTimer = window.setTimeout(() => {
-      const sourceToUse = pendingCheckSource ?? Player;
-      const shouldForceRestore = pendingCheckForceRestore;
-      pendingCheckTimer = null;
-      pendingCheckSource = null;
-      pendingCheckForceRestore = false;
-      checkDeviousPadlocks(sourceToUse, shouldForceRestore);
-    }, delayMs);
-  }
-  function scheduleCheckAfterCurseModsReady(source, forceRestore = false) {
-    if (curseModWaitTimer !== null) {
-      window.clearInterval(curseModWaitTimer);
-      curseModWaitTimer = null;
-    }
-    if (!isBcxOrCurseModExpected()) {
-      scheduleCheckDeviousPadlocks(source, 1e3, forceRestore);
-      return;
-    }
-    if (isBcxRuntimeReady()) {
-      scheduleCheckDeviousPadlocks(source, BCX_SETTLE_DELAY_MS, forceRestore);
-      return;
-    }
-    const waitStartedAt = Date.now();
-    curseModWaitTimer = window.setInterval(() => {
-      const elapsed = Date.now() - waitStartedAt;
-      if (isBcxRuntimeReady() || elapsed >= BCX_MAX_LOAD_WAIT_MS) {
-        if (curseModWaitTimer !== null) {
-          window.clearInterval(curseModWaitTimer);
-          curseModWaitTimer = null;
-        }
-        scheduleCheckDeviousPadlocks(source, BCX_SETTLE_DELAY_MS, forceRestore);
-      }
-    }, 500);
-  }
   function isDeviousLock(item, target) {
     if (item?.Property?.IsDeviousLock === true) return true;
     if (!item || !target) return false;
@@ -10182,9 +10051,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
     syncStorage();
   }
   function onAppearanceChange(source, target) {
-    if (target.IsPlayer()) {
-      scheduleCheckDeviousPadlocks(source, 350, false);
-    }
+    if (target.IsPlayer()) checkDeviousPadlocks(source, false);
   }
   function checkDeviousPadlocks(sourceCharacter, forceRestore = false) {
     if (!modStorage.deviousPadlock?.state) return;
@@ -10197,27 +10064,8 @@ One of mods you are using is using an old version of SDK. It will work for now b
       let appearanceChanged = false;
       let didRestoreAnySlot = false;
       let sync = false;
-      const now = Date.now();
       if (modStorage.deviousPadlock.itemGroups) {
         let padlocksChangedItemNames = [];
-        globalRestoreBatchTimes = globalRestoreBatchTimes.filter((t) => now - t < GLOBAL_RESTORE_WINDOW_MS);
-        const globalFloodBlocked = globalRestoreBatchTimes.length >= GLOBAL_RESTORE_MAX_BATCHES;
-        if (globalFloodBlocked && !deviousPadlockTriggerCooldown.state) {
-          deviousPadlockTriggerCooldown.state = true;
-          logger.warn("DOGS detected rapid restore loop (likely BCX/curse conflict) - pausing enforcement for 60s");
-          try {
-            const text = document.createElement("p");
-            text.style.margin = "0";
-            text.textContent = "DOGS: Schnelle Konflikt-Schleife erkannt (z. B. durch BCX-Curse). Schloss-Wiederherstellung wurde f\xFCr 60 Sekunden pausiert, um Abst\xFCrze/Disconnects zu verhindern.";
-            messagesManager.sendLocal(text);
-          } catch {
-          }
-          window.setTimeout(() => {
-            deviousPadlockTriggerCooldown.state = false;
-            globalRestoreBatchTimes = [];
-            scheduleCheckDeviousPadlocks(Player, 500, false);
-          }, 6e4);
-        }
         for (const group in modStorage.deviousPadlock.itemGroups ?? {}) {
           const groupName = group;
           const currentItem = InventoryGet(Player, groupName);
@@ -10259,7 +10107,6 @@ One of mods you are using is using an old version of SDK. It will work for now b
           if (!nameSame || !colorSame || !craftSame || !propsSame || !padlockSame) {
             const allowKeyholderChange = hasKeyToPadlock(groupName, sourceCharacter, Player) && (!forceRestore || nameSame && padlockSame);
             if (allowKeyholderChange) {
-              slotConflictStates.delete(groupName);
               if (!padlockSame) {
                 delete modStorage.deviousPadlock.itemGroups[groupName];
                 unsyncItemGroups([groupName], false);
@@ -10268,52 +10115,6 @@ One of mods you are using is using an old version of SDK. It will work for now b
               }
               sync = true;
             } else if (!deviousPadlockTriggerCooldown.state) {
-              let slotState = slotConflictStates.get(groupName);
-              if (!slotState) {
-                slotState = {
-                  restoreTimes: [],
-                  pausedUntil: 0,
-                  strikeCount: 0,
-                  lastNoticeTime: 0
-                };
-                slotConflictStates.set(groupName, slotState);
-              }
-              if (now < slotState.pausedUntil) {
-                continue;
-              }
-              slotState.restoreTimes = slotState.restoreTimes.filter((t) => now - t < SLOT_CONFLICT_WINDOW_MS);
-              const lastRestoreTime = slotState.restoreTimes[slotState.restoreTimes.length - 1] ?? 0;
-              const isRapidBounce = lastRestoreTime > 0 && now - lastRestoreTime < SLOT_RAPID_BOUNCE_MS;
-              const isRecentCurseWakeup = now - lastCurseWakeupTime < CURSE_WAKEUP_HARMONIZE_WINDOW_MS;
-              const isConflicting = isRapidBounce || slotState.restoreTimes.length >= 2 || isRecentCurseWakeup && currentItem !== null;
-              if (isConflicting) {
-                const currentLockedBy = currentItem?.Property?.LockedBy;
-                const currentHasValidBaseLock = !!currentLockedBy && Object.values(BasePadlock).includes(currentLockedBy);
-                if (nameSame && currentItem && currentHasValidBaseLock && hasCurseModActive()) {
-                  currentItem.Property ??= {};
-                  currentItem.Property.IsDeviousLock = true;
-                  modStorage.deviousPadlock.itemGroups[groupName].baseLock = currentLockedBy;
-                  modStorage.deviousPadlock.itemGroups[groupName].item = getSavedItemData(currentItem);
-                  unsyncItemGroups([groupName], false);
-                  slotState.restoreTimes = [];
-                  slotState.pausedUntil = now + 15e3;
-                  sync = true;
-                  sendLocalConflictNotice(
-                    groupName,
-                    `DOGS: Schloss auf ${groupName} wurde automatisch an deinen BCX-/Curse-Zustand angepasst, um Konflikte zu vermeiden.`
-                  );
-                  continue;
-                }
-                slotState.strikeCount++;
-                const pauseMs = isRecentCurseWakeup || slotState.strikeCount >= 2 ? 5 * 60 * 1e3 : 2 * 60 * 1e3;
-                slotState.pausedUntil = now + pauseMs;
-                slotState.restoreTimes = [];
-                sendLocalConflictNotice(
-                  groupName,
-                  `DOGS: Konflikt auf ${groupName} erkannt (z. B. durch BCX-Curse). Schutz f\xFCr diesen Slot wurde f\xFCr ${Math.round(pauseMs / 1e3)}s pausiert, um Abst\xFCrze zu verhindern.`
-                );
-                continue;
-              }
               const savedAsset = AssetGet(Player.AssetFamily, groupName, savedItem.name);
               if (!savedAsset) {
                 logger.warn("Invalid asset: " + savedItem.name);
@@ -10374,7 +10175,6 @@ One of mods you are using is using an old version of SDK. It will work for now b
                 logger.warn(`Refusing to overwrite saved item ${savedItem.name} with ${newItem.Asset?.Name} on ${groupName}`);
                 continue;
               }
-              slotState.restoreTimes.push(now);
               const afterSaveData = getSavedItemData(newItem);
               modStorage.deviousPadlock.itemGroups[groupName].item = afterSaveData;
               if (!padlockSame) {
@@ -10385,9 +10185,6 @@ One of mods you are using is using an old version of SDK. It will work for now b
               sync = true;
             }
           }
-        }
-        if (didRestoreAnySlot) {
-          globalRestoreBatchTimes.push(now);
         }
         if (ServerPlayerIsInChatRoom() && didRestoreAnySlot) {
           if (padlocksChangedItemNames.length === 1) {
@@ -10407,7 +10204,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
               messagesManager.sendAction(`[COOLDOWN] Devious padlocks were disabled for ${DEVIOUS_PADLOCK_COOLDOWN_TIME / (1e3 * 60)} minutes, ask any keyholder to remove padlock which conflicts. Please disable DOGS mod if this message repeats`);
               setTimeout(() => {
                 deviousPadlockTriggerCooldown.state = false;
-                scheduleCheckDeviousPadlocks(Player, 500, false);
+                checkDeviousPadlocks(Player, false);
               }, DEVIOUS_PADLOCK_COOLDOWN_TIME);
             }
           }
@@ -10587,7 +10384,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
       const padlockSettings = getPadlockSettings(Player, groupName);
       if (!padlockSettings) return;
       const baseLock = padlockSettings.baseLock;
-      if (baseLock === "LoversPadlock" /* LOVERS */ && getLoverMemberNumbers(Player).length === 0 && (Player.Lovership?.length ?? 0) === 0) {
+      if (baseLock === "LoversPadlock" /* LOVERS */ && getLoverMemberNumbers(Player).length === 0) {
         delete modStorage.deviousPadlock.itemGroups[groupName];
         unsyncItemGroups([groupName], false);
         needsSync = true;
@@ -10598,11 +10395,6 @@ One of mods you are using is using an old version of SDK. It will work for now b
         unsyncItemGroups([groupName], false);
         needsSync = true;
         return;
-      }
-      if (baseLock && !isValidBaseLockForOwner(Player, padlockSettings.owner, baseLock)) {
-        modStorage.deviousPadlock.itemGroups[groupName].baseLock = "ExclusivePadlock" /* EXCLUSIVE */;
-        unsyncItemGroups([groupName], false);
-        needsSync = true;
       }
       const appearanceItem = ServerBundledItemToAppearanceItem(Player.AssetFamily, {
         Name: itemGroup.item.name,
@@ -10617,13 +10409,12 @@ One of mods you are using is using an old version of SDK. It will work for now b
         needsSync = true;
         return;
       }
-      ;
       const changed = ValidationSanitizeProperties(Player, appearanceItem);
       if (changed) {
         modStorage.deviousPadlock.itemGroups[groupName].item = getSavedItemData(appearanceItem);
         needsSync = true;
       }
-      if (!isBcxOrCurseModExpected() && applyEffectiveBaseLockToPadlock(groupName)) {
+      if (applyEffectiveBaseLockToPadlock(groupName)) {
         needsSync = true;
         shouldPushChatRoomUpdate = true;
       }
@@ -10634,7 +10425,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
     if (needsSync) {
       syncStorage();
     }
-    scheduleCheckAfterCurseModsReady(Player, true);
+    checkDeviousPadlocks(Player, true);
     setInterval(checkDeviousPadlocksTimers, 1e3);
     window.InspectDeviousPadlockBackground = "Sheet";
     window.InspectDeviousPadlockLoad = async () => {
@@ -10836,7 +10627,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
       if (Array.isArray(ChatRoomCharacter)) {
         ChatRoomCharacter.forEach((c) => syncRemoteDeviousLockFlags(c));
       }
-      scheduleCheckAfterCurseModsReady(Player, true);
+      checkDeviousPadlocks(Player, true);
       return ret;
     });
     hookFunction("ChatRoomCharacterItemUpdate", HookPriority.OBSERVE, (args, next) => {
@@ -10957,43 +10748,28 @@ One of mods you are using is using an old version of SDK. It will work for now b
     hookFunction("ServerSend", HookPriority.ADD_BEHAVIOR, (args, next) => {
       try {
         const [command, data] = args;
-        if (command === "ChatRoomChat") {
-          if (isCurseWakeupPayload(data)) {
-            onCurseWakeupDetected();
-          }
-          if (CommonIsObject(data) && Array.isArray(data.Dictionary)) {
-            const chatData = data;
-            let modified = false;
-            const nextDictionary = chatData.Dictionary.map((entry) => {
-              if (CommonIsObject(entry) && entry.AssetName === deviousPadlock2.Name && typeof entry.Tag === "string") {
-                modified = true;
-                return {
-                  Tag: entry.Tag,
-                  Text: "devious padlock"
-                };
-              }
-              return entry;
-            });
-            if (modified) {
-              args[1] = {
-                ...chatData,
-                Dictionary: nextDictionary
+        if (command === "ChatRoomChat" && CommonIsObject(data) && Array.isArray(data.Dictionary)) {
+          const chatData = data;
+          let modified = false;
+          const nextDictionary = chatData.Dictionary.map((entry) => {
+            if (CommonIsObject(entry) && entry.AssetName === deviousPadlock2.Name && typeof entry.Tag === "string") {
+              modified = true;
+              return {
+                Tag: entry.Tag,
+                Text: "devious padlock"
               };
             }
+            return entry;
+          });
+          if (modified) {
+            args[1] = {
+              ...chatData,
+              Dictionary: nextDictionary
+            };
           }
         }
       } catch (error) {
         logger.warn("Failed to rewrite DeviousPadlock chat action:", error);
-      }
-      return next(args);
-    });
-    hookFunction("ChatRoomMessage", HookPriority.OBSERVE, (args, next) => {
-      try {
-        const [data] = args;
-        if (CommonIsObject(data) && data.Sender === Player.MemberNumber && isCurseWakeupPayload(data)) {
-          onCurseWakeupDetected();
-        }
-      } catch {
       }
       return next(args);
     });
