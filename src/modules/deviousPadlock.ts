@@ -1098,6 +1098,124 @@ export function syncPadlockConfigurationWithItemGroups(groupNames: AssetGroupIte
 	let shouldPushChatRoomUpdate = false;
 	for (const groupName of uniqueGroupNames) {
 		if (applyEffectiveBaseLockToPadlock(groupName)) {
+			shouldPushChatRoomUpdate = true;
+		}
+	}
+	if (shouldPushChatRoomUpdate && ServerPlayerIsInChatRoom()) {
+		ChatRoomCharacterUpdate(Player);
+	}
+	if (push) syncStorage();
+}
+
+export function unsyncItemGroups(groupNames: AssetGroupItemName[], push = true) {
+	if (!modStorage.deviousPadlock.synced) return;
+	modStorage.deviousPadlock.synced = modStorage.deviousPadlock.synced.map((config) => {
+		config.groupNames ??= [];
+		config.groupNames = config.groupNames.filter((g) => !groupNames.includes(g));
+		return config;
+	}).filter((config) => config.groupNames.length > 0);
+	if (push) syncStorage();
+}
+
+export function isItemGroupSynced(target: Character, groupName: AssetGroupItemName): boolean {
+	if (target.IsPlayer()) {
+		if (!modStorage.deviousPadlock.synced) return false;
+		return modStorage.deviousPadlock.synced.some((config) => config.groupNames?.includes(groupName));
+	}
+	if (!target.DOGS?.deviousPadlock?.synced) return false;
+	return target.DOGS.deviousPadlock.synced.some((config) => config.groupNames?.includes(groupName));
+}
+
+export function getSyncConfigOfItemGroup(target: Character, groupName: AssetGroupItemName): Omit<DeviousPadlockSettings, "item" | "owner"> | null {
+	if (target.IsPlayer()) {
+		if (!modStorage.deviousPadlock.synced) return null;
+		const config = modStorage.deviousPadlock.synced.find((c) => c.groupNames.includes(groupName));
+		if (!config) return null;
+		const { groupNames, ...syncConfig } = config;
+		return syncConfig;
+	}
+	if (!target.DOGS?.deviousPadlock?.synced) return null;
+	const config = target.DOGS.deviousPadlock.synced.find((c) => c.groupNames.includes(groupName));
+	if (!config) return null;
+	const { groupNames, ...syncConfig } = config;
+	return syncConfig;
+}
+
+export function isItemGroupSyncedWithConfig(
+	target: Character,
+	groupName: AssetGroupItemName,
+	config: Omit<DeviousPadlockSettings, "item" | "owner">
+): boolean {
+	if (target.IsPlayer()) {
+		if (!modStorage.deviousPadlock.synced) return false;
+		return modStorage.deviousPadlock.synced.some((c) => {
+			const { groupNames, ..._c } = c;
+			return groupNames?.includes(groupName) && isEqual(_c, config);
+		});
+	}
+	if (!target.DOGS?.deviousPadlock?.synced) return false;
+	return target.DOGS.deviousPadlock.synced.some((c) => {
+		const { groupNames, ..._c } = c;
+		return groupNames?.includes(groupName) && isEqual(_c, config);
+	});
+}
+
+export async function loadDeviousPadlock(): Promise<void> {
+	if (hasLoadedDeviousPadlock) return;
+	try {
+		await waitFor(padlockAssetIsReady);
+	} catch {
+		logger.error("DeviousPadlock boot timed out: ItemMisc asset group is not ready");
+		return;
+	}
+
+	createDeviousPadlock();
+	hasLoadedDeviousPadlock = true;
+	let needsSync = false;
+	let shouldPushChatRoomUpdate = false;
+	Object.keys(modStorage.deviousPadlock.itemGroups ?? {}).forEach((g) => {
+		const groupName = g as AssetGroupItemName;
+		const itemGroup = modStorage.deviousPadlock.itemGroups![groupName]!;
+		const padlockSettings = getPadlockSettings(Player, groupName);
+		if (!padlockSettings) return;
+		const baseLock = padlockSettings.baseLock;
+		if (
+			baseLock === BasePadlock.LOVERS &&
+			getLoverMemberNumbers(Player).length === 0
+		) {
+			delete modStorage.deviousPadlock.itemGroups![groupName];
+			unsyncItemGroups([groupName], false);
+			needsSync = true;
+			return;
+		}
+		if (
+			baseLock === BasePadlock.OWNER &&
+			Player.IsOwned() === false
+		) {
+			delete modStorage.deviousPadlock.itemGroups![groupName];
+			unsyncItemGroups([groupName], false);
+			needsSync = true;
+			return;
+		}
+		const appearanceItem = ServerBundledItemToAppearanceItem(Player.AssetFamily, {
+			Name: itemGroup.item.name,
+			Color: itemGroup.item.color,
+			Craft: itemGroup.item.craft,
+			Property: itemGroup.item.property,
+			Group: groupName
+		});
+		if (!appearanceItem) {
+			delete modStorage.deviousPadlock.itemGroups![groupName];
+			unsyncItemGroups([groupName], false);
+			needsSync = true;
+			return;
+		}
+		const changed = ValidationSanitizeProperties(Player, appearanceItem);
+		if (changed) {
+			modStorage.deviousPadlock.itemGroups![groupName]!.item = getSavedItemData(appearanceItem);
+			needsSync = true;
+		}
+		if (applyEffectiveBaseLockToPadlock(groupName)) {
 			needsSync = true;
 			shouldPushChatRoomUpdate = true;
 		}
