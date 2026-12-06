@@ -9425,7 +9425,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
   ], SyncPadlockMessageDto.prototype, "groupNames", 2);
 
   // src/constants.ts
-  var GITHUB_REPO_URL = "https://github.com/FurryZoi/Devious-Obligate-Great-Stuff";
+  var GITHUB_REPO_URL = "https://github.com/AdyaAagni/Devious-Obligate-Great-Stuff";
   var KNOWN_CHEAT_COMMANDS = [
     "/release",
     "/totalrelease",
@@ -11687,14 +11687,88 @@ One of mods you are using is using an old version of SDK. It will work for now b
 
   // src/index.ts
   var MOD_VERSION = "Experimental 1.0";
+  var CUSTOM_CHANGELOG_TEXT = "Testversion";
+  var MY_GITHUB_REPO_URL = "https://github.com/AdyaAagni/Devious-Obligate-Great-Stuff";
   var experimentalChangelog = changelog_default && typeof changelog_default === "object" && !Array.isArray(changelog_default) && "version" in changelog_default ? { ...changelog_default, version: MOD_VERSION } : changelog_default;
   var hasInitialized = false;
+  var hasInstalledChangelogObserver = false;
+  function patchChangelogModal(root2) {
+    if (!(root2 instanceof HTMLElement)) return;
+    const textContent = root2.textContent ?? "";
+    if (!textContent.includes("Changelog") || !textContent.includes("DOGS")) return;
+    const candidates = [root2, ...Array.from(root2.querySelectorAll("*"))];
+    let titleEl = null;
+    for (const el of candidates) {
+      const elText = el.textContent ?? "";
+      if (elText.includes("Changelog") && elText.includes("DOGS")) {
+        titleEl = el;
+      }
+    }
+    if (!titleEl) return;
+    let headerEl = titleEl;
+    let modalBox = null;
+    while (headerEl && headerEl.parentElement && headerEl.parentElement !== document.body) {
+      const parent = headerEl.parentElement;
+      const otherChildren = Array.from(parent.children).filter(
+        (child) => child instanceof HTMLElement && child !== headerEl
+      );
+      const hasChangelogBody = otherChildren.some((child) => {
+        const t = child.textContent ?? "";
+        return t.includes("Contributors") || t.includes("Changes") || child.querySelector("img") !== null;
+      });
+      if (hasChangelogBody) {
+        modalBox = parent;
+        break;
+      }
+      headerEl = parent;
+    }
+    if (!modalBox || !headerEl) return;
+    if (modalBox.dataset.dogsCustomChangelog === "true") return;
+    modalBox.dataset.dogsCustomChangelog = "true";
+    const walker = document.createTreeWalker(headerEl, NodeFilter.SHOW_TEXT);
+    let textNode = walker.nextNode();
+    while (textNode) {
+      if (textNode.nodeValue && textNode.nodeValue.includes(`v${MOD_VERSION}`)) {
+        textNode.nodeValue = textNode.nodeValue.replace(`v${MOD_VERSION}`, MOD_VERSION);
+      }
+      textNode = walker.nextNode();
+    }
+    const headerHasCloseButton = headerEl.querySelector("button") !== null;
+    for (const child of Array.from(modalBox.children)) {
+      if (child === headerEl) continue;
+      if (!headerHasCloseButton && child.tagName === "BUTTON") continue;
+      child.remove();
+    }
+    const body = document.createElement("div");
+    body.style.padding = "24px";
+    body.style.fontSize = "18px";
+    body.style.lineHeight = "1.5";
+    body.style.color = "#1f2937";
+    body.textContent = CUSTOM_CHANGELOG_TEXT;
+    modalBox.appendChild(body);
+  }
+  function installCustomChangelogObserver() {
+    if (hasInstalledChangelogObserver || !document.body) return;
+    hasInstalledChangelogObserver = true;
+    const observer = new MutationObserver((mutations) => {
+      for (const mutation of mutations) {
+        const target = mutation.target;
+        if (target instanceof HTMLElement && target.closest("#TextAreaChatLog")) {
+          continue;
+        }
+        for (const node of mutation.addedNodes) {
+          patchChangelogModal(node);
+        }
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+  }
   bootstrap({
     name: "DOGS",
     fullName: "Devious Obligate Great Stuff",
     key: "DOGS",
     version: MOD_VERSION,
-    repository: GITHUB_REPO_URL,
+    repository: MY_GITHUB_REPO_URL,
     fontFamily: CommonGetFontName(),
     subscreens: {
       DeviousPadlockSubscreen,
@@ -11707,7 +11781,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
         default: "en",
         supported: ["en", "ru"]
       },
-      translationsFolderPath: false ? `http://localhost:8000/localization` : "https://furryzoi.github.io/Devious-Obligate-Great-Stuff/localization"
+      translationsFolderPath: false ? `http://localhost:8000/localization` : "https://adyaaagni.github.io/Devious-Obligate-Great-Stuff/localization"
     },
     changelog: {
       data: experimentalChangelog
@@ -11717,6 +11791,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
   function initializeDOGS() {
     if (hasInitialized) return;
     hasInitialized = true;
+    installCustomChangelogObserver();
     initStorage();
     loadSettingsMenu();
     loadDialogs();
