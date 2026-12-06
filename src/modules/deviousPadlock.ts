@@ -389,42 +389,54 @@ function isLoverPair(a: Character, b: Character): boolean {
 	return a.IsLoverOfCharacter(b) || b.IsLoverOfCharacter(a);
 }
 
+// Collects all valid lover member numbers from both GetLoversNumbers() and Lovership
+function getLoverMemberNumbers(character: Character): number[] {
+	const numbers = new Set<number>();
+	const charWithHelper = character as Character & { GetLoversNumbers?: () => number[] };
+	if (typeof charWithHelper.GetLoversNumbers === "function") {
+		try {
+			for (const num of charWithHelper.GetLoversNumbers()) {
+				const parsed = typeof num === "number" ? num : Number(num);
+				if (Number.isInteger(parsed)) {
+					numbers.add(parsed);
+				}
+			}
+		} catch {
+			// Ignore if GetLoversNumbers is unavailable on partial character objects
+		}
+	}
+	for (const lover of character.Lovership ?? []) {
+		const parsed = typeof lover?.MemberNumber === "number" ? lover.MemberNumber : Number(lover?.MemberNumber);
+		if (Number.isInteger(parsed)) {
+			numbers.add(parsed);
+		}
+	}
+	return [...numbers];
+}
+
 function isValidBaseLockForOwner(wearer: Character, ownerId: number, baseLock: BasePadlock): boolean {
 	if (baseLock === BasePadlock.EXCLUSIVE) return true;
 	if (baseLock === BasePadlock.LOVERS) {
-		const hasLovers = (wearer.Lovership?.length ?? 0) > 0;
-		if (!hasLovers) return false;
-		return (
-			ownerId === wearer.MemberNumber ||
-			(wearer.Lovership ?? []).some((lover) => lover.MemberNumber === ownerId) ||
-			wearer.Ownership?.MemberNumber === ownerId
-		);
+		return getLoverMemberNumbers(wearer).length > 0;
 	}
 	if (baseLock === BasePadlock.OWNER) {
-		if (ownerId === wearer.MemberNumber) {
-			return wearer.Ownership != null;
-		}
-		return wearer.Ownership?.MemberNumber === ownerId;
+		return wearer.Ownership != null && typeof wearer.Ownership.MemberNumber === "number";
 	}
 	return false;
 }
 
 function getEffectiveLockMemberNumber(wearer: Character, ownerId: number, baseLock: BasePadlock): number {
 	if (baseLock === BasePadlock.LOVERS) {
-		const lovers = wearer.Lovership ?? [];
-		if (lovers.some((lover) => lover.MemberNumber === ownerId)) {
+		const loverNumbers = getLoverMemberNumbers(wearer);
+		if (loverNumbers.includes(ownerId)) {
 			return ownerId;
 		}
-		const validLover = lovers.find((lover) => typeof lover.MemberNumber === "number");
-		if (validLover && typeof validLover.MemberNumber === "number") {
-			return validLover.MemberNumber;
+		if (loverNumbers.length > 0) {
+			return loverNumbers[0];
 		}
 	}
 	if (baseLock === BasePadlock.OWNER) {
-		if (wearer.Ownership?.MemberNumber === ownerId) {
-			return ownerId;
-		}
-		if (ownerId === wearer.MemberNumber && typeof wearer.Ownership?.MemberNumber === "number") {
+		if (typeof wearer.Ownership?.MemberNumber === "number") {
 			return wearer.Ownership.MemberNumber;
 		}
 	}
@@ -483,20 +495,24 @@ function ensureValidatedDeviousLock(
 }
 
 export function canUseBasePadlock(target1: Character, target2: Character, padlockOwner: number, baseLock: BasePadlock): boolean {
-	if (target1.MemberNumber !== padlockOwner) return false;
+	const isWearerOwner = target2.IsOwnedByCharacter(target1);
+	if (target1.MemberNumber !== padlockOwner && !isWearerOwner) return false;
 
 	if (baseLock === BasePadlock.EXCLUSIVE) return true;
-	if (baseLock === BasePadlock.LOVERS) return (
-		(target2.Lovership?.length ?? 0) > 0 && (
-			target1.MemberNumber === target2.MemberNumber ||
-			isLoverPair(target1, target2) ||
-			target2.IsOwnedByCharacter(target1)
-		)
-	);
-	if (baseLock === BasePadlock.OWNER) return (
-		(target1.MemberNumber === target2.MemberNumber && target2.Ownership != null) ||
-		target2.IsOwnedByCharacter(target1)
-	);
+	if (baseLock === BasePadlock.LOVERS) {
+		if (isWearerOwner) return true;
+		const hasLovers = getLoverMemberNumbers(target2).length > 0 || (target2.Lovership?.length ?? 0) > 0;
+		return (
+			(target1.MemberNumber === target2.MemberNumber && hasLovers) ||
+			isLoverPair(target1, target2)
+		);
+	}
+	if (baseLock === BasePadlock.OWNER) {
+		return (
+			(target1.MemberNumber === target2.MemberNumber && target2.Ownership != null) ||
+			isWearerOwner
+		);
+	}
 	return false;
 }
 
@@ -1143,7 +1159,8 @@ export async function loadDeviousPadlock(): Promise<void> {
 		const baseLock = padlockSettings.baseLock;
 		if (
 			baseLock === BasePadlock.LOVERS &&
-			Player.Lovership.length === 0
+			getLoverMemberNumbers(Player).length === 0 &&
+			(Player.Lovership?.length ?? 0) === 0
 		) {
 			delete modStorage.deviousPadlock.itemGroups![groupName];
 			unsyncItemGroups([groupName], false);
