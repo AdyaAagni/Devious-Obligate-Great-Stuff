@@ -1599,6 +1599,45 @@ export async function loadDeviousPadlock(): Promise<void> {
 		return next(args);
 	});
 
+	// Replace DeviousPadlock asset references in outgoing chat actions with plain text
+	// so players without DOGS see "devious padlock" instead of an unresolved "NextAsset" tag.
+	hookFunction("ServerSend", HookPriority.ADD_BEHAVIOR, (args, next) => {
+		try {
+			const [command, data] = args as [string, unknown];
+			if (
+				command === "ChatRoomChat" &&
+				CommonIsObject(data) &&
+				Array.isArray((data as { Dictionary?: unknown }).Dictionary)
+			) {
+				const chatData = data as Record<string, unknown> & { Dictionary: unknown[] };
+				let modified = false;
+				const nextDictionary = chatData.Dictionary.map((entry) => {
+					if (
+						CommonIsObject(entry) &&
+						(entry as Record<string, unknown>).AssetName === deviousPadlock.Name &&
+						typeof (entry as Record<string, unknown>).Tag === "string"
+					) {
+						modified = true;
+						return {
+							Tag: (entry as Record<string, unknown>).Tag,
+							Text: "devious padlock"
+						};
+					}
+					return entry;
+				});
+				if (modified) {
+					(args as unknown[])[1] = {
+						...chatData,
+						Dictionary: nextDictionary
+					};
+				}
+			}
+		} catch (error) {
+			logger.warn("Failed to rewrite DeviousPadlock chat action:", error);
+		}
+		return next(args);
+	});
+
 	hookFunction("TextLoad", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
 		if ((CurrentScreen as string) === "InspectDeviousPadlock") {
 			return undefined as never;
