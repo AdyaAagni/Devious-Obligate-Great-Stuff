@@ -713,6 +713,45 @@ export async function changePadlockSettings(
 			modStorage.deviousPadlock.itemGroups[groupName].combination = {
 				type: config.combinationToLock.type,
 				hash: await hashCombination(config.combinationToLock.value)
+			};
+		}
+	}
+	if (config.baseLock !== undefined) {
+		const item = InventoryGet(Player, groupName);
+		const safeBaseLock = resolveSafeBaseLock(Player, modStorage.deviousPadlock.itemGroups[groupName].owner, config.baseLock);
+		modStorage.deviousPadlock.itemGroups[groupName].baseLock = safeBaseLock;
+		if (item && item.Asset.Name === modStorage.deviousPadlock.itemGroups[groupName].item.name) {
+			const previousLockedBy = item.Property?.LockedBy;
+			const previousLockMemberNumber = item.Property?.LockMemberNumber;
+			const appliedBaseLock = ensureValidatedDeviousLock(
+				item,
+				groupName,
+				modStorage.deviousPadlock.itemGroups[groupName].owner,
+				safeBaseLock
+			);
+			modStorage.deviousPadlock.itemGroups[groupName].baseLock = appliedBaseLock;
+			modStorage.deviousPadlock.itemGroups[groupName].item = getSavedItemData(item);
+			if (previousLockedBy !== item.Property?.LockedBy || previousLockMemberNumber !== item.Property?.LockMemberNumber) {
+				ChatRoomCharacterUpdate(Player);
+			}
+		}
+	}
+	if (config.note !== undefined) {
+		modStorage.deviousPadlock.itemGroups[groupName].note = config.note;
+	}
+	if (config.preventCheatCommands !== undefined) {
+		modStorage.deviousPadlock.itemGroups[groupName].preventCheatCommands = config.preventCheatCommands;
+	}
+	if (config.memberNumbers !== undefined) modStorage.deviousPadlock.itemGroups[groupName].memberNumbers = config.memberNumbers;
+	if (config.minimumRole !== undefined) modStorage.deviousPadlock.itemGroups[groupName].minimumRole = config.minimumRole;
+	unsyncItemGroups([groupName], false);
+	syncStorage();
+}
+
+function onAppearanceChange(source: Character, target: Character): void {
+	if (target.IsPlayer()) checkDeviousPadlocks(source);
+}
+
 function checkDeviousPadlocks(sourceCharacter: Character, forceRestore = false): void {
 	if (!modStorage.deviousPadlock?.state) return;
 
