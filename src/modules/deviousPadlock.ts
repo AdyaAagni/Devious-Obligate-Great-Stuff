@@ -96,10 +96,15 @@ let isCheckingDeviousPadlocks = false;
 let pendingCheckTimer: number | null = null;
 let pendingCheckSource: Character | null = null;
 let pendingCheckForceRestore = false;
+let curseModWaitTimer: number | null = null;
+let lastCurseWakeupTime = 0;
 
-const SLOT_CONFLICT_WINDOW_MS = 15_000;
-const SLOT_RAPID_BOUNCE_MS = 6_000;
-const GLOBAL_RESTORE_WINDOW_MS = 10_000;
+const SLOT_CONFLICT_WINDOW_MS = 45_000;
+const SLOT_RAPID_BOUNCE_MS = 25_000;
+const CURSE_WAKEUP_HARMONIZE_WINDOW_MS = 25_000;
+const BCX_MAX_LOAD_WAIT_MS = 15_000;
+const BCX_SETTLE_DELAY_MS = 5_000;
+const GLOBAL_RESTORE_WINDOW_MS = 20_000;
 const GLOBAL_RESTORE_MAX_BATCHES = 3;
 
 interface SlotConflictState {
@@ -114,16 +119,90 @@ let globalRestoreBatchTimes: number[] = [];
 
 const pendingRemoteDeviousPadlocks = new Map<AssetGroupItemName, { ownerId: number; expiresAt: number }>();
 
-function hasCurseModActive(): boolean {
+function isBcxRuntimeReady(): boolean {
 	const win = window as unknown as Record<string, unknown>;
-	const shared = (Player as unknown as { OnlineSharedSettings?: Record<string, unknown> })?.OnlineSharedSettings;
-	return Boolean(
-		shared?.BCX ||
+	return Boolean(win.bcx || win.BCX);
+}
+
+function isBcxOrCurseModExpected(): boolean {
+	const win = window as unknown as Record<string, unknown>;
+	const playerAny = Player as unknown as {
+		OnlineSharedSettings?: Record<string, unknown>;
+		OnlineSettings?: Record<string, unknown>;
+		ExtensionSettings?: Record<string, unknown>;
+	};
+	if (
 		win.bcx ||
 		win.BCX ||
 		win.bcplus ||
-		win.BCPlus
-	);
+		win.BCPlus ||
+		playerAny?.OnlineSharedSettings?.BCX ||
+		playerAny?.OnlineSettings?.BCX ||
+		playerAny?.ExtensionSettings?.BCX
+	) {
+		return true;
+	}
+	if (typeof document !== "undefined") {
+		const scripts = Array.from(document.querySelectorAll("script[src]"));
+		if (scripts.some((s) => {
+			const src = (s.getAttribute("src") ?? "").toLowerCase();
+			return src.includes("bcx") || src.includes("bondage-club-extended");
+		})) {
+			return true;
+		}
+	}
+	return false;
+}
+
+function hasCurseModActive(): boolean {
+	return isBcxOrCurseModExpected();
+}
+
+function isCurseWakeupPayload(data: unknown): boolean {
+	if (!CommonIsObject(data)) return false;
+	const record = data as Record<string, unknown>;
+	const content = typeof record.Content === "string" ? record.Content : "";
+	const dictionary = Array.isArray(record.Dictionary) ? record.Dictionary : [];
+
+	// Raw unresolved BCX custom dialog while BCX is still initializing
+	if (content === "BCX_PLAYER_CUSTOM_DIALOG" && dictionary.length === 0) {
+		return true;
+	}
+
+	const textParts: string[] = [content];
+	for (const entry of dictionary) {
+		if (CommonIsObject(entry)) {
+			const e = entry as Record<string, unknown>;
+			if (typeof e.Text === "string") textParts.push(e.Text);
+			if (typeof e.Tag === "string") textParts.push(e.Tag);
+		}
+	}
+	const combined = textParts.join(" ").toLowerCase();
+
+	if (
+		combined.includes("bcx_player_custom_dialog") &&
+		(combined.includes("curse") || combined.includes("wake up") || combined.includes("undoes"))
+	) {
+		return true;
+	}
+	if (combined.includes("curses on") && (combined.includes("wake up") || combined.includes("undoes"))) {
+		return true;
+	}
+	if (combined.includes("curse on") && combined.includes("wakes up")) {
+		return true;
+	}
+	return false;
+}
+
+function onCurseWakeupDetected(): void {
+	lastCurseWakeupTime = Date.now();
+	if (curseModWaitTimer !== null) {
+		window.clearInterval(curseModWaitTimer);
+		curseModWaitTimer = null;
+	}
+	logger.log("DOGS detected BCX/curse wakeup - deferring check to harmonize cleanly");
+	// Cancel any pending immediate restore and let BCX finish its batch first
+	scheduleCheckDeviousPadlocks(Player, 2200, false);
 }
 
 function sendLocalConflictNotice(groupName: AssetGroupItemName, message: string): void {
@@ -159,6 +238,37 @@ function scheduleCheckDeviousPadlocks(source: Character, delayMs = 350, forceRes
 		pendingCheckForceRestore = false;
 		checkDeviousPadlocks(sourceToUse, shouldForceRestore);
 	}, delayMs);
+}
+
+function scheduleCheckAfterCurseModsReady(source: Character, forceRestore = false): void {
+	if (curseModWaitTimer !== null) {
+		window.clearInterval(curseModWaitTimer);
+		curseModWaitTimer = null;
+	}
+
+	if (!isBcxOrCurseModExpected()) {
+		scheduleCheckDeviousPadlocks(source, 1000, forceRestore);
+		return;
+	}
+
+	// If BCX runtime is already loaded, give its room-entry curse wakeup time to finish first
+	if (isBcxRuntimeReady()) {
+		scheduleCheckDeviousPadlocks(source, BCX_SETTLE_DELAY_MS, forceRestore);
+		return;
+	}
+
+	// Wait until BCX finishes loading (max 15s), then settle 5s so initial curse wakeups run first
+	const waitStartedAt = Date.now();
+	curseModWaitTimer = window.setInterval(() => {
+		const elapsed = Date.now() - waitStartedAt;
+		if (isBcxRuntimeReady() || elapsed >= BCX_MAX_LOAD_WAIT_MS) {
+			if (curseModWaitTimer !== null) {
+				window.clearInterval(curseModWaitTimer);
+				curseModWaitTimer = null;
+			}
+			scheduleCheckDeviousPadlocks(source, BCX_SETTLE_DELAY_MS, forceRestore);
+		}
+	}, 500);
 }
 
 export function isDeviousLock(item: Item | null | undefined, target?: Character | null): boolean {
@@ -975,7 +1085,11 @@ function checkDeviousPadlocks(sourceCharacter: Character, forceRestore = false):
 						slotState.restoreTimes = slotState.restoreTimes.filter((t) => now - t < SLOT_CONFLICT_WINDOW_MS);
 						const lastRestoreTime = slotState.restoreTimes[slotState.restoreTimes.length - 1] ?? 0;
 						const isRapidBounce = lastRestoreTime > 0 && (now - lastRestoreTime) < SLOT_RAPID_BOUNCE_MS;
-						const isConflicting = isRapidBounce || slotState.restoreTimes.length >= 2;
+						const isRecentCurseWakeup = (now - lastCurseWakeupTime) < CURSE_WAKEUP_HARMONIZE_WINDOW_MS;
+						const isConflicting =
+							isRapidBounce ||
+							slotState.restoreTimes.length >= 2 ||
+							(isRecentCurseWakeup && currentItem !== null);
 
 						if (isConflicting) {
 							const currentLockedBy = currentItem?.Property?.LockedBy;
@@ -992,7 +1106,7 @@ function checkDeviousPadlocks(sourceCharacter: Character, forceRestore = false):
 								modStorage.deviousPadlock.itemGroups[groupName]!.item = getSavedItemData(currentItem);
 								unsyncItemGroups([groupName], false);
 								slotState.restoreTimes = [];
-								slotState.pausedUntil = now + 10_000;
+								slotState.pausedUntil = now + 15_000;
 								sync = true;
 								sendLocalConflictNotice(
 									groupName,
@@ -1003,7 +1117,7 @@ function checkDeviousPadlocks(sourceCharacter: Character, forceRestore = false):
 
 							// Otherwise (e.g. BCX cursed a different item or unlocked item on this slot), pause only this slot
 							slotState.strikeCount++;
-							const pauseMs = slotState.strikeCount >= 2 ? 5 * 60 * 1000 : 60 * 1000;
+							const pauseMs = (isRecentCurseWakeup || slotState.strikeCount >= 2) ? 5 * 60 * 1000 : 2 * 60 * 1000;
 							slotState.pausedUntil = now + pauseMs;
 							slotState.restoreTimes = [];
 							sendLocalConflictNotice(
@@ -1375,7 +1489,7 @@ export async function loadDeviousPadlock(): Promise<void> {
 			modStorage.deviousPadlock.itemGroups![groupName]!.item = getSavedItemData(appearanceItem);
 			needsSync = true;
 		}
-		if (applyEffectiveBaseLockToPadlock(groupName)) {
+		if (!isBcxOrCurseModExpected() && applyEffectiveBaseLockToPadlock(groupName)) {
 			needsSync = true;
 			shouldPushChatRoomUpdate = true;
 		}
@@ -1386,7 +1500,7 @@ export async function loadDeviousPadlock(): Promise<void> {
 	if (needsSync) {
 		syncStorage();
 	}
-	checkDeviousPadlocks(Player, true);
+	scheduleCheckAfterCurseModsReady(Player, true);
 	setInterval(checkDeviousPadlocksTimers, 1000);
 
 	window.InspectDeviousPadlockBackground = "Sheet";
@@ -1633,8 +1747,8 @@ export async function loadDeviousPadlock(): Promise<void> {
 		if (Array.isArray(ChatRoomCharacter)) {
 			ChatRoomCharacter.forEach((c) => syncRemoteDeviousLockFlags(c));
 		}
-		// Delay briefly on room entry so BCX/BC+ curses finish waking up first
-		scheduleCheckDeviousPadlocks(Player, 1200, true);
+		// Wait until BCX/BC+ is loaded and finishes waking up curses first
+		scheduleCheckAfterCurseModsReady(Player, true);
 		return ret;
 	});
 
@@ -1781,36 +1895,56 @@ export async function loadDeviousPadlock(): Promise<void> {
 	hookFunction("ServerSend", HookPriority.ADD_BEHAVIOR, (args, next) => {
 		try {
 			const [command, data] = args as [string, unknown];
-			if (
-				command === "ChatRoomChat" &&
-				CommonIsObject(data) &&
-				Array.isArray((data as { Dictionary?: unknown }).Dictionary)
-			) {
-				const chatData = data as Record<string, unknown> & { Dictionary: unknown[] };
-				let modified = false;
-				const nextDictionary = chatData.Dictionary.map((entry) => {
-					if (
-						CommonIsObject(entry) &&
-						(entry as Record<string, unknown>).AssetName === deviousPadlock.Name &&
-						typeof (entry as Record<string, unknown>).Tag === "string"
-					) {
-						modified = true;
-						return {
-							Tag: (entry as Record<string, unknown>).Tag,
-							Text: "devious padlock"
+			if (command === "ChatRoomChat") {
+				if (isCurseWakeupPayload(data)) {
+					onCurseWakeupDetected();
+				}
+				if (
+					CommonIsObject(data) &&
+					Array.isArray((data as { Dictionary?: unknown }).Dictionary)
+				) {
+					const chatData = data as Record<string, unknown> & { Dictionary: unknown[] };
+					let modified = false;
+					const nextDictionary = chatData.Dictionary.map((entry) => {
+						if (
+							CommonIsObject(entry) &&
+							(entry as Record<string, unknown>).AssetName === deviousPadlock.Name &&
+							typeof (entry as Record<string, unknown>).Tag === "string"
+						) {
+							modified = true;
+							return {
+								Tag: (entry as Record<string, unknown>).Tag,
+								Text: "devious padlock"
+							};
+						}
+						return entry;
+					});
+					if (modified) {
+						(args as unknown[])[1] = {
+							...chatData,
+							Dictionary: nextDictionary
 						};
 					}
-					return entry;
-				});
-				if (modified) {
-					(args as unknown[])[1] = {
-						...chatData,
-						Dictionary: nextDictionary
-					};
 				}
 			}
 		} catch (error) {
 			logger.warn("Failed to rewrite DeviousPadlock chat action:", error);
+		}
+		return next(args);
+	});
+
+	hookFunction("ChatRoomMessage", HookPriority.OBSERVE, (args, next) => {
+		try {
+			const [data] = args as [unknown];
+			if (
+				CommonIsObject(data) &&
+				(data as Record<string, unknown>).Sender === Player.MemberNumber &&
+				isCurseWakeupPayload(data)
+			) {
+				onCurseWakeupDetected();
+			}
+		} catch {
+			// Ignore malformed chat payloads
 		}
 		return next(args);
 	});
