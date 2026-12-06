@@ -4418,20 +4418,6 @@ One of mods you are using is using an old version of SDK. It will work for now b
     max = Math.floor(max);
     return Math.floor(Math.random() * (max - min + 1)) + min;
   }
-  function isVersionNewer(version1, version22) {
-    const v1Parts = version1.split(".");
-    const v2Parts = version22.split(".");
-    for (let i = 0; i < Math.max(v1Parts.length, v2Parts.length); i++) {
-      const v1Part = parseInt(v1Parts[i] || "0", 10);
-      const v2Part = parseInt(v2Parts[i] || "0", 10);
-      if (v1Part > v2Part) {
-        return true;
-      } else if (v1Part < v2Part) {
-        return false;
-      }
-    }
-    return false;
-  }
   function colorsEqual(c1, c2) {
     if (!c1 && !c2) return true;
     if (!c1 && c2 === "Default" || !c2 && c1 === "Default") return true;
@@ -11598,9 +11584,6 @@ One of mods you are using is using an old version of SDK. It will work for now b
     });
   }
 
-  // package.json
-  var version2 = "2.3.2";
-
   // src/modules/dialogs.ts
   function loadDialogs() {
     hookFunction("CharacterBuildDialog", HookPriority.OBSERVE, (args, next) => {
@@ -11703,12 +11686,14 @@ One of mods you are using is using an old version of SDK. It will work for now b
   };
 
   // src/index.ts
+  var MOD_VERSION = "Experimental 1.0";
+  var experimentalChangelog = changelog_default && typeof changelog_default === "object" && !Array.isArray(changelog_default) && "version" in changelog_default ? { ...changelog_default, version: MOD_VERSION } : changelog_default;
   var hasInitialized = false;
   bootstrap({
     name: "DOGS",
     fullName: "Devious Obligate Great Stuff",
     key: "DOGS",
-    version: version2,
+    version: MOD_VERSION,
     repository: GITHUB_REPO_URL,
     fontFamily: CommonGetFontName(),
     subscreens: {
@@ -11725,7 +11710,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
       translationsFolderPath: false ? `http://localhost:8000/localization` : "https://furryzoi.github.io/Devious-Obligate-Great-Stuff/localization"
     },
     changelog: {
-      data: changelog_default
+      data: experimentalChangelog
     },
     onReady: initializeDOGS
   });
@@ -11737,19 +11722,19 @@ One of mods you are using is using an old version of SDK. It will work for now b
     loadDialogs();
     loadRemoteControl();
     void loadDeviousPadlock();
-    logger.log(`Ready! v${version2}`);
+    logger.log(`Ready! ${MOD_VERSION}`);
     toastsManager.success({
       title: getText(`toasts.mod_loaded`, { name: "DOGS" }),
-      message: `v${version2}`,
+      message: MOD_VERSION,
       duration: 4e3
     });
-    if (isVersionNewer(MOD_DATA.version, modStorage.version)) {
+    if (modStorage.version !== MOD_DATA.version) {
       waitFor(() => !!document.getElementById("InputChat")).then(() => {
-        modStorage.version = version2;
+        modStorage.version = MOD_DATA.version;
         syncStorage();
         const text = document.createElement("p");
         text.style.margin = "0";
-        text.textContent = "DOGS was updated, click here to read changelog";
+        text.textContent = `DOGS (${MOD_VERSION}) was updated, click here to read changelog`;
         text.onclick = showChangelogModal;
         messagesManager.sendLocal(text);
       });
