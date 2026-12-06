@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         DOGS (Repariert)
+// @name         DOGS (Experimental 1.0)
 // @namespace    https://www.bondageprojects.com/
-// @version      2.3.2-fix
-// @description  Lädt die reparierte Version von DOGS für Bondage Club
+// @version      Experimental 1.0
+// @description  Lädt DOGS (Experimental 1.0) für Bondage Club
 // @author       AdyaAagni
 // @match        https://bondageprojects.elementfx.com/*
 // @match        https://www.bondageprojects.elementfx.com/*
