@@ -91,8 +91,75 @@ let deviousPadlockTriggerCooldown: {
 
 let hasLoadedDeviousPadlock = false;
 let isOpeningInspectScreen = false;
+let isCheckingDeviousPadlocks = false;
+
+let pendingCheckTimer: number | null = null;
+let pendingCheckSource: Character | null = null;
+let pendingCheckForceRestore = false;
+
+const SLOT_CONFLICT_WINDOW_MS = 15_000;
+const SLOT_RAPID_BOUNCE_MS = 6_000;
+const GLOBAL_RESTORE_WINDOW_MS = 10_000;
+const GLOBAL_RESTORE_MAX_BATCHES = 3;
+
+interface SlotConflictState {
+	restoreTimes: number[];
+	pausedUntil: number;
+	strikeCount: number;
+	lastNoticeTime: number;
+}
+
+const slotConflictStates = new Map<AssetGroupItemName, SlotConflictState>();
+let globalRestoreBatchTimes: number[] = [];
 
 const pendingRemoteDeviousPadlocks = new Map<AssetGroupItemName, { ownerId: number; expiresAt: number }>();
+
+function hasCurseModActive(): boolean {
+	const win = window as unknown as Record<string, unknown>;
+	const shared = (Player as unknown as { OnlineSharedSettings?: Record<string, unknown> })?.OnlineSharedSettings;
+	return Boolean(
+		shared?.BCX ||
+		win.bcx ||
+		win.BCX ||
+		win.bcplus ||
+		win.BCPlus
+	);
+}
+
+function sendLocalConflictNotice(groupName: AssetGroupItemName, message: string): void {
+	const state = slotConflictStates.get(groupName);
+	const now = Date.now();
+	if (state && now - state.lastNoticeTime < 60_000) return;
+	if (state) state.lastNoticeTime = now;
+	try {
+		const text = document.createElement("p");
+		text.style.margin = "0";
+		text.textContent = message;
+		messagesManager.sendLocal(text);
+	} catch {
+		logger.warn(message);
+	}
+}
+
+function scheduleCheckDeviousPadlocks(source: Character, delayMs = 350, forceRestore = false): void {
+	if (!source.IsPlayer() || !pendingCheckSource) {
+		pendingCheckSource = source;
+	}
+	pendingCheckForceRestore = pendingCheckForceRestore || forceRestore;
+
+	if (pendingCheckTimer !== null) {
+		window.clearTimeout(pendingCheckTimer);
+	}
+
+	pendingCheckTimer = window.setTimeout(() => {
+		const sourceToUse = pendingCheckSource ?? Player;
+		const shouldForceRestore = pendingCheckForceRestore;
+		pendingCheckTimer = null;
+		pendingCheckSource = null;
+		pendingCheckForceRestore = false;
+		checkDeviousPadlocks(sourceToUse, shouldForceRestore);
+	}, delayMs);
+}
 
 export function isDeviousLock(item: Item | null | undefined, target?: Character | null): boolean {
 	if (item?.Property?.IsDeviousLock === true) return true;
@@ -179,7 +246,21 @@ function normalizePropsForCompare(props: ItemProperties | ItemPropertiesMinimize
 	for (const key of Object.keys(props)) {
 		const value = (props as any)[key];
 		if (value !== undefined) {
-			result[key] = value;
+			// Sort & deduplicate Effect arrays so harmless reordering by BCX/BC+ never triggers a restore loop
+			if (key === "Effect" && Array.isArray(value)) {
+				result[key] = [...new Set(value)].sort();
+			} else if (key === "TypeRecord" && CommonIsObject(value)) {
+				const normalizedTypeRecord: Record<string, unknown> = {};
+				for (const typeKey of Object.keys(value)) {
+					const typeVal = (value as Record<string, unknown>)[typeKey];
+					if (typeVal !== undefined) {
+						normalizedTypeRecord[typeKey] = typeVal;
+					}
+				}
+				result[key] = normalizedTypeRecord;
+			} else {
+				result[key] = value;
+			}
 		}
 	}
 	return result;
@@ -765,236 +846,331 @@ export async function changePadlockSettings(
 }
 
 function onAppearanceChange(source: Character, target: Character): void {
-	if (target.IsPlayer()) checkDeviousPadlocks(source);
+	if (target.IsPlayer()) {
+		scheduleCheckDeviousPadlocks(source, 350, false);
+	}
 }
 
 function checkDeviousPadlocks(sourceCharacter: Character, forceRestore = false): void {
 	if (!modStorage.deviousPadlock?.state) return;
+	if (isCheckingDeviousPadlocks) return;
+	isCheckingDeviousPadlocks = true;
 
-	for (const groupName of [...pendingRemoteDeviousPadlocks.keys()]) {
-		tryRegisterPendingRemotePadlock(groupName);
-	}
+	try {
+		for (const groupName of [...pendingRemoteDeviousPadlocks.keys()]) {
+			tryRegisterPendingRemotePadlock(groupName);
+		}
 
-	let appearanceChanged = false;
-	let sync = false;
+		let appearanceChanged = false;
+		let didRestoreAnySlot = false;
+		let sync = false;
+		const now = Date.now();
 
-	if (modStorage.deviousPadlock.itemGroups) {
-		let padlocksChangedItemNames: string[] = [];
+		if (modStorage.deviousPadlock.itemGroups) {
+			let padlocksChangedItemNames: string[] = [];
 
-		for (const group in modStorage.deviousPadlock.itemGroups ?? {}) {
-			const groupName = group as AssetGroupItemName;
-			const currentItem = InventoryGet(Player, groupName);
-			const padlockSettings = getPadlockSettings(Player, groupName);
-			if (!padlockSettings) continue;
-
-			const savedItem = padlockSettings.item;
-			const owner = padlockSettings.owner;
-			let basePadlock = resolveSafeBaseLock(Player, owner, padlockSettings.baseLock);
-			if (padlockSettings.baseLock && basePadlock !== padlockSettings.baseLock) {
-				modStorage.deviousPadlock.itemGroups[groupName]!.baseLock = basePadlock;
-				unsyncItemGroups([groupName], false);
-				sync = true;
-			}
-
-			const nameSame = currentItem?.Asset?.Name === savedItem.name;
-
-			if (nameSame && currentItem && currentItem.Property?.LockedBy === basePadlock) {
-				currentItem.Property ??= {};
-				if (currentItem.Property.IsDeviousLock !== true) {
-					currentItem.Property.IsDeviousLock = true;
+			// Global anti-flood check so DOGS can never trigger a Bondage Club disconnect loop
+			globalRestoreBatchTimes = globalRestoreBatchTimes.filter((t) => now - t < GLOBAL_RESTORE_WINDOW_MS);
+			const globalFloodBlocked = globalRestoreBatchTimes.length >= GLOBAL_RESTORE_MAX_BATCHES;
+			if (globalFloodBlocked && !deviousPadlockTriggerCooldown.state) {
+				deviousPadlockTriggerCooldown.state = true;
+				logger.warn("DOGS detected rapid restore loop (likely BCX/curse conflict) - pausing enforcement for 60s");
+				try {
+					const text = document.createElement("p");
+					text.style.margin = "0";
+					text.textContent = "DOGS: Schnelle Konflikt-Schleife erkannt (z. B. durch BCX-Curse). Schloss-Wiederherstellung wurde für 60 Sekunden pausiert, um Abstürze/Disconnects zu verhindern.";
+					messagesManager.sendLocal(text);
+				} catch {
+					// Ignore if chat DOM is not ready
 				}
+				window.setTimeout(() => {
+					deviousPadlockTriggerCooldown.state = false;
+					globalRestoreBatchTimes = [];
+					scheduleCheckDeviousPadlocks(Player, 500, false);
+				}, 60_000);
 			}
 
-			const propertyMinimized = currentItem !== null ? ItemPropertiesCompress(currentItem) : {};
-			const padlockSame = nameSame && isDeviousLock(currentItem) && currentItem?.Property?.LockedBy === basePadlock;
+			for (const group in modStorage.deviousPadlock.itemGroups ?? {}) {
+				const groupName = group as AssetGroupItemName;
+				const currentItem = InventoryGet(Player, groupName);
+				const padlockSettings = getPadlockSettings(Player, groupName);
+				if (!padlockSettings) continue;
 
-			const getValidProperties = (properties: ItemPropertiesMinimized | undefined) => {
-				if (!CommonIsObject(properties)) return properties;
-				const validProperties: ItemPropertiesMinimized = {};
-				DEVIOUS_PADLOCK_ITEM_PROPERTIES_TO_COMPARE.forEach((p) => {
-					if (Object.hasOwn(properties, p)) (validProperties as Record<any, any>)[p] = properties[p];
-				});
-				return validProperties;
-			};
-
-			const colorSame = colorsEqual(currentItem?.Color, savedItem.color);
-			const craftSame = craftsEqual(currentItem?.Craft, savedItem.craft);
-			const currentValidProps = getValidProperties(propertyMinimized);
-			const savedValidProps = getValidProperties(savedItem.property);
-			const propsSame = isEqual(
-				normalizePropsForCompare(currentValidProps),
-				normalizePropsForCompare(savedValidProps)
-			);
-
-			if (
-				!nameSame ||
-				!colorSame ||
-				!craftSame ||
-				!propsSame ||
-				!padlockSame
-			) {
-				const allowKeyholderChange =
-					hasKeyToPadlock(groupName, sourceCharacter, Player) &&
-					(!forceRestore || (nameSame && padlockSame));
-
-				if (allowKeyholderChange) {
-					if (!padlockSame) {
-						delete modStorage.deviousPadlock.itemGroups[groupName];
-						unsyncItemGroups([groupName], false);
-					} else {
-						modStorage.deviousPadlock.itemGroups[groupName]!.item = getSavedItemData(currentItem!);
-					}
+				const savedItem = padlockSettings.item;
+				const owner = padlockSettings.owner;
+				let basePadlock = resolveSafeBaseLock(Player, owner, padlockSettings.baseLock);
+				if (padlockSettings.baseLock && basePadlock !== padlockSettings.baseLock) {
+					modStorage.deviousPadlock.itemGroups[groupName]!.baseLock = basePadlock;
+					unsyncItemGroups([groupName], false);
 					sync = true;
-				} else if (!deviousPadlockTriggerCooldown.state) {
-					const savedAsset = AssetGet(Player.AssetFamily, groupName, savedItem.name);
-					if (!savedAsset) {
-						logger.warn("Invalid asset: " + savedItem.name);
-						continue;
+				}
+
+				const nameSame = currentItem?.Asset?.Name === savedItem.name;
+
+				if (nameSame && currentItem && currentItem.Property?.LockedBy === basePadlock) {
+					currentItem.Property ??= {};
+					if (currentItem.Property.IsDeviousLock !== true) {
+						currentItem.Property.IsDeviousLock = true;
 					}
+				}
 
-					let newItem: Item | null = null;
+				const propertyMinimized = currentItem !== null ? ItemPropertiesCompress(currentItem) : {};
+				const padlockSame = nameSame && isDeviousLock(currentItem) && currentItem?.Property?.LockedBy === basePadlock;
 
-					if (nameSame && currentItem) {
-						if (savedItem.color) currentItem.Color = savedItem.color;
-						if (savedItem.craft) {
-							currentItem.Craft = cloneDeep(savedItem.craft);
+				const getValidProperties = (properties: ItemPropertiesMinimized | undefined) => {
+					if (!CommonIsObject(properties)) return properties;
+					const validProperties: ItemPropertiesMinimized = {};
+					DEVIOUS_PADLOCK_ITEM_PROPERTIES_TO_COMPARE.forEach((p) => {
+						if (Object.hasOwn(properties, p)) (validProperties as Record<any, any>)[p] = properties[p];
+					});
+					return validProperties;
+				};
+
+				const colorSame = colorsEqual(currentItem?.Color, savedItem.color);
+				const craftSame = craftsEqual(currentItem?.Craft, savedItem.craft);
+				const currentValidProps = getValidProperties(propertyMinimized);
+				const savedValidProps = getValidProperties(savedItem.property);
+				const propsSame = isEqual(
+					normalizePropsForCompare(currentValidProps),
+					normalizePropsForCompare(savedValidProps)
+				);
+
+				if (
+					!nameSame ||
+					!colorSame ||
+					!craftSame ||
+					!propsSame ||
+					!padlockSame
+				) {
+					const allowKeyholderChange =
+						hasKeyToPadlock(groupName, sourceCharacter, Player) &&
+						(!forceRestore || (nameSame && padlockSame));
+
+					if (allowKeyholderChange) {
+						slotConflictStates.delete(groupName);
+						if (!padlockSame) {
+							delete modStorage.deviousPadlock.itemGroups[groupName];
+							unsyncItemGroups([groupName], false);
 						} else {
-							delete currentItem.Craft;
+							modStorage.deviousPadlock.itemGroups[groupName]!.item = getSavedItemData(currentItem!);
+						}
+						sync = true;
+					} else if (!deviousPadlockTriggerCooldown.state) {
+						// Per-slot conflict / oscillation detection (prevents tug-of-war with BCX / BC+ curses)
+						let slotState = slotConflictStates.get(groupName);
+						if (!slotState) {
+							slotState = {
+								restoreTimes: [],
+								pausedUntil: 0,
+								strikeCount: 0,
+								lastNoticeTime: 0
+							};
+							slotConflictStates.set(groupName, slotState);
 						}
 
-						currentItem.Property ??= {};
+						if (now < slotState.pausedUntil) {
+							continue;
+						}
 
-						applyProtectedProperties(currentItem.Property, savedItem.property);
+						slotState.restoreTimes = slotState.restoreTimes.filter((t) => now - t < SLOT_CONFLICT_WINDOW_MS);
+						const lastRestoreTime = slotState.restoreTimes[slotState.restoreTimes.length - 1] ?? 0;
+						const isRapidBounce = lastRestoreTime > 0 && (now - lastRestoreTime) < SLOT_RAPID_BOUNCE_MS;
+						const isConflicting = isRapidBounce || slotState.restoreTimes.length >= 2;
 
-						basePadlock = ensureValidatedDeviousLock(currentItem, groupName, owner, basePadlock);
-						ValidationSanitizeProperties(Player, currentItem);
-						applyProtectedProperties(currentItem.Property, savedItem.property);
-						basePadlock = ensureValidatedDeviousLock(currentItem, groupName, owner, basePadlock);
+						if (isConflicting) {
+							const currentLockedBy = currentItem?.Property?.LockedBy;
+							const currentHasValidBaseLock =
+								!!currentLockedBy &&
+								Object.values(BasePadlock).includes(currentLockedBy as BasePadlock);
 
-						newItem = currentItem;
-					} else {
-						// Remove any foreign item currently occupying the slot first so it cannot block restoring the original item
-						for (let i = Player.Appearance.length - 1; i >= 0; i--) {
-							if (Player.Appearance[i]?.Asset?.Group?.Name === groupName) {
-								Player.Appearance.splice(i, 1);
+							// If BCX/BC+ kept the exact same item with a valid base lock and only disagreed on properties/color/craft/baseLock,
+							// harmonize DOGS's snapshot with the cursed item so both coexist without fighting!
+							if (nameSame && currentItem && currentHasValidBaseLock && hasCurseModActive()) {
+								currentItem.Property ??= {};
+								currentItem.Property.IsDeviousLock = true;
+								modStorage.deviousPadlock.itemGroups[groupName]!.baseLock = currentLockedBy as BasePadlock;
+								modStorage.deviousPadlock.itemGroups[groupName]!.item = getSavedItemData(currentItem);
+								unsyncItemGroups([groupName], false);
+								slotState.restoreTimes = [];
+								slotState.pausedUntil = now + 10_000;
+								sync = true;
+								sendLocalConflictNotice(
+									groupName,
+									`DOGS: Schloss auf ${groupName} wurde automatisch an deinen BCX-/Curse-Zustand angepasst, um Konflikte zu vermeiden.`
+								);
+								continue;
 							}
+
+							// Otherwise (e.g. BCX cursed a different item or unlocked item on this slot), pause only this slot
+							slotState.strikeCount++;
+							const pauseMs = slotState.strikeCount >= 2 ? 5 * 60 * 1000 : 60 * 1000;
+							slotState.pausedUntil = now + pauseMs;
+							slotState.restoreTimes = [];
+							sendLocalConflictNotice(
+								groupName,
+								`DOGS: Konflikt auf ${groupName} erkannt (z. B. durch BCX-Curse). Schutz für diesen Slot wurde für ${Math.round(pauseMs / 1000)}s pausiert, um Abstürze zu verhindern.`
+							);
+							continue;
 						}
 
-						const difficulty = savedAsset.Difficulty;
-						newItem = InventoryWear(Player, savedItem.name, groupName, savedItem.color, difficulty, Player.MemberNumber, savedItem.craft, false);
+						const savedAsset = AssetGet(Player.AssetFamily, groupName, savedItem.name);
+						if (!savedAsset) {
+							logger.warn("Invalid asset: " + savedItem.name);
+							continue;
+						}
 
-						// Fallback if InventoryWear was blocked or returned a mismatched item
-						if (!newItem || newItem.Asset?.Name !== savedItem.name) {
+						let newItem: Item | null = null;
+
+						if (nameSame && currentItem) {
+							if (savedItem.color) currentItem.Color = savedItem.color;
+							if (savedItem.craft) {
+								currentItem.Craft = cloneDeep(savedItem.craft);
+							} else {
+								delete currentItem.Craft;
+							}
+
+							currentItem.Property ??= {};
+
+							applyProtectedProperties(currentItem.Property, savedItem.property);
+
+							basePadlock = ensureValidatedDeviousLock(currentItem, groupName, owner, basePadlock);
+							ValidationSanitizeProperties(Player, currentItem);
+							applyProtectedProperties(currentItem.Property, savedItem.property);
+							basePadlock = ensureValidatedDeviousLock(currentItem, groupName, owner, basePadlock);
+
+							newItem = currentItem;
+						} else {
+							// Remove any foreign item currently occupying the slot first so it cannot block restoring the original item
 							for (let i = Player.Appearance.length - 1; i >= 0; i--) {
 								if (Player.Appearance[i]?.Asset?.Group?.Name === groupName) {
 									Player.Appearance.splice(i, 1);
 								}
 							}
-							const bundledItem = ServerBundledItemToAppearanceItem(Player.AssetFamily, {
-								Name: savedItem.name,
-								Color: savedItem.color,
-								Craft: savedItem.craft,
-								Property: savedItem.property,
-								Group: groupName
-							});
-							if (bundledItem && bundledItem.Asset?.Name === savedItem.name) {
-								Player.Appearance.push(bundledItem);
-								newItem = bundledItem;
-							} else {
-								logger.warn(`Unable to restore saved item ${savedItem.name} on ${groupName}`);
-								continue;
+
+							const difficulty = savedAsset.Difficulty;
+							newItem = InventoryWear(Player, savedItem.name, groupName, savedItem.color, difficulty, Player.MemberNumber, savedItem.craft, false);
+
+							// Fallback if InventoryWear was blocked or returned a mismatched item
+							if (!newItem || newItem.Asset?.Name !== savedItem.name) {
+								for (let i = Player.Appearance.length - 1; i >= 0; i--) {
+									if (Player.Appearance[i]?.Asset?.Group?.Name === groupName) {
+										Player.Appearance.splice(i, 1);
+									}
+								}
+								const bundledItem = ServerBundledItemToAppearanceItem(Player.AssetFamily, {
+									Name: savedItem.name,
+									Color: savedItem.color,
+									Craft: savedItem.craft,
+									Property: savedItem.property,
+									Group: groupName
+								});
+								if (bundledItem && bundledItem.Asset?.Name === savedItem.name) {
+									Player.Appearance.push(bundledItem);
+									newItem = bundledItem;
+								} else {
+									logger.warn(`Unable to restore saved item ${savedItem.name} on ${groupName}`);
+									continue;
+								}
 							}
+
+							newItem.Property ??= {};
+							applyProtectedProperties(newItem.Property, savedItem.property);
+							basePadlock = ensureValidatedDeviousLock(newItem, groupName, owner, basePadlock);
+							ValidationSanitizeProperties(Player, newItem);
+							applyProtectedProperties(newItem.Property, savedItem.property);
+							basePadlock = ensureValidatedDeviousLock(newItem, groupName, owner, basePadlock);
 						}
 
-						newItem.Property ??= {};
-						applyProtectedProperties(newItem.Property, savedItem.property);
-						basePadlock = ensureValidatedDeviousLock(newItem, groupName, owner, basePadlock);
-						ValidationSanitizeProperties(Player, newItem);
-						applyProtectedProperties(newItem.Property, savedItem.property);
-						basePadlock = ensureValidatedDeviousLock(newItem, groupName, owner, basePadlock);
+						if (newItem.Asset?.Name !== savedItem.name) {
+							logger.warn(`Refusing to overwrite saved item ${savedItem.name} with ${newItem.Asset?.Name} on ${groupName}`);
+							continue;
+						}
+
+						slotState.restoreTimes.push(now);
+						const afterSaveData = getSavedItemData(newItem);
+
+						modStorage.deviousPadlock.itemGroups[groupName]!.item = afterSaveData;
+						if (!padlockSame) {
+							padlocksChangedItemNames.push(newItem.Craft?.Name ? newItem.Craft.Name : newItem.Asset.Description);
+						}
+
+						appearanceChanged = true;
+						didRestoreAnySlot = true;
+						sync = true;
 					}
-
-					if (newItem.Asset?.Name !== savedItem.name) {
-						logger.warn(`Refusing to overwrite saved item ${savedItem.name} with ${newItem.Asset?.Name} on ${groupName}`);
-						continue;
-					}
-
-					const afterSaveData = getSavedItemData(newItem);
-
-					modStorage.deviousPadlock.itemGroups[groupName]!.item = afterSaveData;
-					if (!padlockSame) {
-						padlocksChangedItemNames.push(newItem.Craft?.Name ? newItem.Craft.Name : newItem.Asset.Description);
-					}
-
-					sync = true;
 				}
-				appearanceChanged = true;
+			}
+
+			if (didRestoreAnySlot) {
+				globalRestoreBatchTimes.push(now);
+			}
+
+			if (ServerPlayerIsInChatRoom() && didRestoreAnySlot) {
+				if (padlocksChangedItemNames.length === 1) {
+					messagesManager.sendAction(`Devious padlock appears again on ${getNickname(Player)}'s ${padlocksChangedItemNames[0]}`);
+				}
+				if (padlocksChangedItemNames.length > 1) {
+					messagesManager.sendAction(`Devious padlock appears again on ${getNickname(Player)}'s: ${padlocksChangedItemNames.join(", ")}`);
+				}
+				if (deviousPadlockTriggerCooldown.count === 0) {
+					deviousPadlockTriggerCooldown.firstTriggerTime = Date.now();
+				}
+				deviousPadlockTriggerCooldown.count++;
+				if (deviousPadlockTriggerCooldown.count > DEVIOUS_PADLOCK_MAX_TRIGGER_COUNT) {
+					deviousPadlockTriggerCooldown.count = 0;
+					if ((Date.now() - deviousPadlockTriggerCooldown.firstTriggerTime) < DEVIOUS_PADLOCK_MINIMUM_FIRST_TRIGGER_INTERVAL) {
+						deviousPadlockTriggerCooldown.state = true;
+						messagesManager.sendAction(`[COOLDOWN] Devious padlocks were disabled for ${DEVIOUS_PADLOCK_COOLDOWN_TIME / (1000 * 60)} minutes, ask any keyholder to remove padlock which conflicts. Please disable DOGS mod if this message repeats`);
+						setTimeout(() => {
+							deviousPadlockTriggerCooldown.state = false;
+							scheduleCheckDeviousPadlocks(Player, 500, false);
+						}, DEVIOUS_PADLOCK_COOLDOWN_TIME);
+					}
+				}
 			}
 		}
 
-		if (ServerPlayerIsInChatRoom() && appearanceChanged) {
-			if (padlocksChangedItemNames.length === 1) {
-				messagesManager.sendAction(`Devious padlock appears again on ${getNickname(Player)}'s ${padlocksChangedItemNames[0]}`);
-			}
-			if (padlocksChangedItemNames.length > 1) {
-				messagesManager.sendAction(`Devious padlock appears again on ${getNickname(Player)}'s: ${padlocksChangedItemNames.join(", ")}`);
-			}
-			if (deviousPadlockTriggerCooldown.count === 0) {
-				deviousPadlockTriggerCooldown.firstTriggerTime = Date.now();
-			}
-			deviousPadlockTriggerCooldown.count++;
-			if (deviousPadlockTriggerCooldown.count > DEVIOUS_PADLOCK_MAX_TRIGGER_COUNT) {
-				deviousPadlockTriggerCooldown.count = 0;
-				if ((Date.now() - deviousPadlockTriggerCooldown.firstTriggerTime) < DEVIOUS_PADLOCK_MINIMUM_FIRST_TRIGGER_INTERVAL) {
-					deviousPadlockTriggerCooldown.state = true;
-					messagesManager.sendAction(`[COOLDOWN] Devious padlocks were disabled for ${DEVIOUS_PADLOCK_COOLDOWN_TIME / (1000 * 60)} minutes, ask any keyholder to remove padlock which conflicts. Please disable DOGS mod if this message repeats`);
-					setTimeout(() => {
-						deviousPadlockTriggerCooldown.state = false;
-						checkDeviousPadlocks(Player);
-					}, DEVIOUS_PADLOCK_COOLDOWN_TIME);
-				}
-			}
-		}
-	}
-
-	Player.Appearance.forEach((item) => {
-		if (
-			isDeviousLock(item) &&
-			Object.values(BasePadlock).includes(item.Property?.LockedBy as BasePadlock)
-		) {
-			const groupName = item.Asset.Group.Name as AssetGroupItemName;
+		Player.Appearance.forEach((item) => {
 			if (
-				!modStorage.deviousPadlock.itemGroups ||
-				!modStorage.deviousPadlock.itemGroups[groupName]
+				isDeviousLock(item) &&
+				Object.values(BasePadlock).includes(item.Property?.LockedBy as BasePadlock)
 			) {
+				const groupName = item.Asset.Group.Name as AssetGroupItemName;
 				if (
-					!sourceCharacter ||
-					typeof sourceCharacter.MemberNumber !== "number" ||
-					!canPutDeviousPadlock(groupName, sourceCharacter, Player) ||
-					deviousPadlockTriggerCooldown.state
+					!modStorage.deviousPadlock.itemGroups ||
+					!modStorage.deviousPadlock.itemGroups[groupName]
 				) {
-					delete item.Property.IsDeviousLock;
-					InventoryUnlock(Player, groupName);
-					appearanceChanged = true;
-				} else {
-					registerDeviousPadlockInModStorage(groupName, sourceCharacter.MemberNumber);
-					sync = true;
+					if (
+						!sourceCharacter ||
+						typeof sourceCharacter.MemberNumber !== "number" ||
+						!canPutDeviousPadlock(groupName, sourceCharacter, Player) ||
+						deviousPadlockTriggerCooldown.state
+					) {
+						delete item.Property.IsDeviousLock;
+						InventoryUnlock(Player, groupName);
+						appearanceChanged = true;
+					} else {
+						registerDeviousPadlockInModStorage(groupName, sourceCharacter.MemberNumber);
+						sync = true;
+					}
 				}
 			}
-		}
-	});
+		});
 
-	if (sync) {
-		syncStorage();
-	}
-
-	if (appearanceChanged) {
-		CharacterRefresh(Player, true);
-		if (ServerPlayerIsInChatRoom()) {
-			ChatRoomCharacterUpdate(Player);
-		} else if (typeof ServerPlayerAppearanceSync === "function") {
-			ServerPlayerAppearanceSync();
+		if (sync) {
+			syncStorage();
 		}
+
+		if (appearanceChanged) {
+			CharacterRefresh(Player, true);
+			if (ServerPlayerIsInChatRoom()) {
+				ChatRoomCharacterUpdate(Player);
+			} else if (typeof ServerPlayerAppearanceSync === "function") {
+				ServerPlayerAppearanceSync();
+			}
+		}
+	} finally {
+		isCheckingDeviousPadlocks = false;
 	}
 }
 
@@ -1457,7 +1633,8 @@ export async function loadDeviousPadlock(): Promise<void> {
 		if (Array.isArray(ChatRoomCharacter)) {
 			ChatRoomCharacter.forEach((c) => syncRemoteDeviousLockFlags(c));
 		}
-		checkDeviousPadlocks(Player, true);
+		// Delay briefly on room entry so BCX/BC+ curses finish waking up first
+		scheduleCheckDeviousPadlocks(Player, 1200, true);
 		return ret;
 	});
 
