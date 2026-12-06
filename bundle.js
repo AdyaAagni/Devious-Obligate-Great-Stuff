@@ -10729,6 +10729,34 @@ One of mods you are using is using an old version of SDK. It will work for now b
       if (prevent) return false;
       return next(args);
     });
+    hookFunction("ServerSend", HookPriority.ADD_BEHAVIOR, (args, next) => {
+      try {
+        const [command, data] = args;
+        if (command === "ChatRoomChat" && CommonIsObject(data) && Array.isArray(data.Dictionary)) {
+          const chatData = data;
+          let modified = false;
+          const nextDictionary = chatData.Dictionary.map((entry) => {
+            if (CommonIsObject(entry) && entry.AssetName === deviousPadlock2.Name && typeof entry.Tag === "string") {
+              modified = true;
+              return {
+                Tag: entry.Tag,
+                Text: "devious padlock"
+              };
+            }
+            return entry;
+          });
+          if (modified) {
+            args[1] = {
+              ...chatData,
+              Dictionary: nextDictionary
+            };
+          }
+        }
+      } catch (error) {
+        logger.warn("Failed to rewrite DeviousPadlock chat action:", error);
+      }
+      return next(args);
+    });
     hookFunction("TextLoad", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
       if (CurrentScreen === "InspectDeviousPadlock") {
         return void 0;
