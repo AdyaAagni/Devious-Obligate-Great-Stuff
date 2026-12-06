@@ -9530,19 +9530,78 @@ One of mods you are using is using an old version of SDK. It will work for now b
   var pendingCheckTimer = null;
   var pendingCheckSource = null;
   var pendingCheckForceRestore = false;
-  var SLOT_CONFLICT_WINDOW_MS = 15e3;
-  var SLOT_RAPID_BOUNCE_MS = 6e3;
-  var GLOBAL_RESTORE_WINDOW_MS = 1e4;
+  var curseModWaitTimer = null;
+  var lastCurseWakeupTime = 0;
+  var SLOT_CONFLICT_WINDOW_MS = 45e3;
+  var SLOT_RAPID_BOUNCE_MS = 25e3;
+  var CURSE_WAKEUP_HARMONIZE_WINDOW_MS = 25e3;
+  var BCX_MAX_LOAD_WAIT_MS = 15e3;
+  var BCX_SETTLE_DELAY_MS = 5e3;
+  var GLOBAL_RESTORE_WINDOW_MS = 2e4;
   var GLOBAL_RESTORE_MAX_BATCHES = 3;
   var slotConflictStates = /* @__PURE__ */ new Map();
   var globalRestoreBatchTimes = [];
   var pendingRemoteDeviousPadlocks = /* @__PURE__ */ new Map();
-  function hasCurseModActive() {
+  function isBcxRuntimeReady() {
     const win = window;
-    const shared = Player?.OnlineSharedSettings;
-    return Boolean(
-      shared?.BCX || win.bcx || win.BCX || win.bcplus || win.BCPlus
-    );
+    return Boolean(win.bcx || win.BCX);
+  }
+  function isBcxOrCurseModExpected() {
+    const win = window;
+    const playerAny = Player;
+    if (win.bcx || win.BCX || win.bcplus || win.BCPlus || playerAny?.OnlineSharedSettings?.BCX || playerAny?.OnlineSettings?.BCX || playerAny?.ExtensionSettings?.BCX) {
+      return true;
+    }
+    if (typeof document !== "undefined") {
+      const scripts = Array.from(document.querySelectorAll("script[src]"));
+      if (scripts.some((s) => {
+        const src = (s.getAttribute("src") ?? "").toLowerCase();
+        return src.includes("bcx") || src.includes("bondage-club-extended");
+      })) {
+        return true;
+      }
+    }
+    return false;
+  }
+  function hasCurseModActive() {
+    return isBcxOrCurseModExpected();
+  }
+  function isCurseWakeupPayload(data) {
+    if (!CommonIsObject(data)) return false;
+    const record = data;
+    const content = typeof record.Content === "string" ? record.Content : "";
+    const dictionary = Array.isArray(record.Dictionary) ? record.Dictionary : [];
+    if (content === "BCX_PLAYER_CUSTOM_DIALOG" && dictionary.length === 0) {
+      return true;
+    }
+    const textParts = [content];
+    for (const entry of dictionary) {
+      if (CommonIsObject(entry)) {
+        const e = entry;
+        if (typeof e.Text === "string") textParts.push(e.Text);
+        if (typeof e.Tag === "string") textParts.push(e.Tag);
+      }
+    }
+    const combined = textParts.join(" ").toLowerCase();
+    if (combined.includes("bcx_player_custom_dialog") && (combined.includes("curse") || combined.includes("wake up") || combined.includes("undoes"))) {
+      return true;
+    }
+    if (combined.includes("curses on") && (combined.includes("wake up") || combined.includes("undoes"))) {
+      return true;
+    }
+    if (combined.includes("curse on") && combined.includes("wakes up")) {
+      return true;
+    }
+    return false;
+  }
+  function onCurseWakeupDetected() {
+    lastCurseWakeupTime = Date.now();
+    if (curseModWaitTimer !== null) {
+      window.clearInterval(curseModWaitTimer);
+      curseModWaitTimer = null;
+    }
+    logger.log("DOGS detected BCX/curse wakeup - deferring check to harmonize cleanly");
+    scheduleCheckDeviousPadlocks(Player, 2200, false);
   }
   function sendLocalConflictNotice(groupName, message) {
     const state = slotConflictStates.get(groupName);
@@ -9574,6 +9633,31 @@ One of mods you are using is using an old version of SDK. It will work for now b
       pendingCheckForceRestore = false;
       checkDeviousPadlocks(sourceToUse, shouldForceRestore);
     }, delayMs);
+  }
+  function scheduleCheckAfterCurseModsReady(source, forceRestore = false) {
+    if (curseModWaitTimer !== null) {
+      window.clearInterval(curseModWaitTimer);
+      curseModWaitTimer = null;
+    }
+    if (!isBcxOrCurseModExpected()) {
+      scheduleCheckDeviousPadlocks(source, 1e3, forceRestore);
+      return;
+    }
+    if (isBcxRuntimeReady()) {
+      scheduleCheckDeviousPadlocks(source, BCX_SETTLE_DELAY_MS, forceRestore);
+      return;
+    }
+    const waitStartedAt = Date.now();
+    curseModWaitTimer = window.setInterval(() => {
+      const elapsed = Date.now() - waitStartedAt;
+      if (isBcxRuntimeReady() || elapsed >= BCX_MAX_LOAD_WAIT_MS) {
+        if (curseModWaitTimer !== null) {
+          window.clearInterval(curseModWaitTimer);
+          curseModWaitTimer = null;
+        }
+        scheduleCheckDeviousPadlocks(source, BCX_SETTLE_DELAY_MS, forceRestore);
+      }
+    }, 500);
   }
   function isDeviousLock(item, target) {
     if (item?.Property?.IsDeviousLock === true) return true;
@@ -10200,7 +10284,8 @@ One of mods you are using is using an old version of SDK. It will work for now b
               slotState.restoreTimes = slotState.restoreTimes.filter((t) => now - t < SLOT_CONFLICT_WINDOW_MS);
               const lastRestoreTime = slotState.restoreTimes[slotState.restoreTimes.length - 1] ?? 0;
               const isRapidBounce = lastRestoreTime > 0 && now - lastRestoreTime < SLOT_RAPID_BOUNCE_MS;
-              const isConflicting = isRapidBounce || slotState.restoreTimes.length >= 2;
+              const isRecentCurseWakeup = now - lastCurseWakeupTime < CURSE_WAKEUP_HARMONIZE_WINDOW_MS;
+              const isConflicting = isRapidBounce || slotState.restoreTimes.length >= 2 || isRecentCurseWakeup && currentItem !== null;
               if (isConflicting) {
                 const currentLockedBy = currentItem?.Property?.LockedBy;
                 const currentHasValidBaseLock = !!currentLockedBy && Object.values(BasePadlock).includes(currentLockedBy);
@@ -10211,7 +10296,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
                   modStorage.deviousPadlock.itemGroups[groupName].item = getSavedItemData(currentItem);
                   unsyncItemGroups([groupName], false);
                   slotState.restoreTimes = [];
-                  slotState.pausedUntil = now + 1e4;
+                  slotState.pausedUntil = now + 15e3;
                   sync = true;
                   sendLocalConflictNotice(
                     groupName,
@@ -10220,7 +10305,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
                   continue;
                 }
                 slotState.strikeCount++;
-                const pauseMs = slotState.strikeCount >= 2 ? 5 * 60 * 1e3 : 60 * 1e3;
+                const pauseMs = isRecentCurseWakeup || slotState.strikeCount >= 2 ? 5 * 60 * 1e3 : 2 * 60 * 1e3;
                 slotState.pausedUntil = now + pauseMs;
                 slotState.restoreTimes = [];
                 sendLocalConflictNotice(
@@ -10538,7 +10623,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
         modStorage.deviousPadlock.itemGroups[groupName].item = getSavedItemData(appearanceItem);
         needsSync = true;
       }
-      if (applyEffectiveBaseLockToPadlock(groupName)) {
+      if (!isBcxOrCurseModExpected() && applyEffectiveBaseLockToPadlock(groupName)) {
         needsSync = true;
         shouldPushChatRoomUpdate = true;
       }
@@ -10549,7 +10634,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
     if (needsSync) {
       syncStorage();
     }
-    checkDeviousPadlocks(Player, true);
+    scheduleCheckAfterCurseModsReady(Player, true);
     setInterval(checkDeviousPadlocksTimers, 1e3);
     window.InspectDeviousPadlockBackground = "Sheet";
     window.InspectDeviousPadlockLoad = async () => {
@@ -10751,7 +10836,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
       if (Array.isArray(ChatRoomCharacter)) {
         ChatRoomCharacter.forEach((c) => syncRemoteDeviousLockFlags(c));
       }
-      scheduleCheckDeviousPadlocks(Player, 1200, true);
+      scheduleCheckAfterCurseModsReady(Player, true);
       return ret;
     });
     hookFunction("ChatRoomCharacterItemUpdate", HookPriority.OBSERVE, (args, next) => {
@@ -10872,28 +10957,43 @@ One of mods you are using is using an old version of SDK. It will work for now b
     hookFunction("ServerSend", HookPriority.ADD_BEHAVIOR, (args, next) => {
       try {
         const [command, data] = args;
-        if (command === "ChatRoomChat" && CommonIsObject(data) && Array.isArray(data.Dictionary)) {
-          const chatData = data;
-          let modified = false;
-          const nextDictionary = chatData.Dictionary.map((entry) => {
-            if (CommonIsObject(entry) && entry.AssetName === deviousPadlock2.Name && typeof entry.Tag === "string") {
-              modified = true;
-              return {
-                Tag: entry.Tag,
-                Text: "devious padlock"
+        if (command === "ChatRoomChat") {
+          if (isCurseWakeupPayload(data)) {
+            onCurseWakeupDetected();
+          }
+          if (CommonIsObject(data) && Array.isArray(data.Dictionary)) {
+            const chatData = data;
+            let modified = false;
+            const nextDictionary = chatData.Dictionary.map((entry) => {
+              if (CommonIsObject(entry) && entry.AssetName === deviousPadlock2.Name && typeof entry.Tag === "string") {
+                modified = true;
+                return {
+                  Tag: entry.Tag,
+                  Text: "devious padlock"
+                };
+              }
+              return entry;
+            });
+            if (modified) {
+              args[1] = {
+                ...chatData,
+                Dictionary: nextDictionary
               };
             }
-            return entry;
-          });
-          if (modified) {
-            args[1] = {
-              ...chatData,
-              Dictionary: nextDictionary
-            };
           }
         }
       } catch (error) {
         logger.warn("Failed to rewrite DeviousPadlock chat action:", error);
+      }
+      return next(args);
+    });
+    hookFunction("ChatRoomMessage", HookPriority.OBSERVE, (args, next) => {
+      try {
+        const [data] = args;
+        if (CommonIsObject(data) && data.Sender === Player.MemberNumber && isCurseWakeupPayload(data)) {
+          onCurseWakeupDetected();
+        }
+      } catch {
       }
       return next(args);
     });
