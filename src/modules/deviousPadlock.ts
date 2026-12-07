@@ -1218,10 +1218,6 @@ function checkDeviousPadlocks(sourceCharacter: Character, forceRestore = false):
 			});
 		}
 
-		if (sync) {
-			syncStorage();
-		}
-
 		if (appearanceChanged) {
 			CharacterRefresh(Player, false);
 			for (const restoredGroup of restoredGroups) {
@@ -1261,29 +1257,6 @@ function checkDeviousPadlocksTimers(): void {
 	if (didUnlock) {
 		scheduleStorageSync(250);
 		scheduleAppearancePush(250);
-	}
-}
-
-function checkDeviousPadlocksTimers(): void {
-	if (!modStorage.deviousPadlock.itemGroups || deviousPadlockTriggerCooldown.state) return;
-	let didUnlock = false;
-	for (const _groupName in modStorage.deviousPadlock.itemGroups ?? {}) {
-		const groupName = _groupName as AssetGroupItemName;
-		const unlockTime = getPadlockSettings(Player, groupName)?.unlockTime;
-		const item = InventoryGet(Player, groupName);
-		if (!item) continue;
-		if (unlockTime && new Date(unlockTime) < new Date()) {
-			const itemName = smartGetItemName(item);
-			messagesManager.sendAction(`The devious padlock opens on ${getNickname(Player)}'s ${itemName} with loud click`);
-			delete modStorage.deviousPadlock.itemGroups[groupName];
-			unsyncItemGroups([groupName], false);
-			syncStorage();
-			InventoryUnlock(Player, groupName);
-			didUnlock = true;
-		}
-	}
-	if (didUnlock) {
-		ChatRoomCharacterUpdate(Player);
 	}
 }
 
