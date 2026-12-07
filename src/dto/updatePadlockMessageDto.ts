@@ -42,6 +42,20 @@ export class PadlockConfigDto implements DeviousPadlockUpdateData {
 
     @IsOptional()
     @IsString()
+    @ValidateWith((obj: PadlockConfigDto) => {
+        if (obj.unlockTime === "") return true;
+        const date = new Date(obj.unlockTime ?? "");
+        return !isNaN(date.getTime());
+    }, { message: "unlockTime must be a valid ISO date string" })
+    unlockTime?: string;
+
+    @IsOptional()
+    @Type(() => CombinationToLockDto)
+    @ValidateNested()
+    combinationToLock?: CombinationToLockDto;
+
+    @IsOptional()
+    @IsString()
     combinationToUnlock?: string;
 }
 
