@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         DOGS (Experimental 1.01)
+// @name         DOGS (Beta)
 // @namespace    https://www.bondageprojects.com/
-// @version      Experimental 1.01
-// @description  Loads DOGS (Experimental 1.01) for Bondage Club
+// @version      Experimental 1.01-beta
+// @description  Loads the DOGS Beta test build for Bondage Club
 // @author       AdyaAagni
 // @match        https://bondageprojects.elementfx.com/*
 // @match        https://www.bondageprojects.elementfx.com/*
@@ -19,6 +19,6 @@
 (function () {
     "use strict";
     const script = document.createElement("script");
-    script.src = "https://adyaaagni.github.io/Devious-Obligate-Great-Stuff/bundle.js?t=" + Date.now();
+    script.src = "https://adyaaagni.github.io/Devious-Obligate-Great-Stuff/beta/bundle.js?t=" + Date.now();
     document.head.appendChild(script);
 })();
