@@ -103,8 +103,36 @@ let deviousPadlockTriggerCooldown: {
 let hasLoadedDeviousPadlock = false;
 let isOpeningInspectScreen = false;
 let isCheckingDeviousPadlocks = false;
+let appearancePushTimer: number | null = null;
+let storageSyncTimer: number | null = null;
+let suppressSelfSyncUntil = 0;
 
 const pendingRemoteDeviousPadlocks = new Map<AssetGroupItemName, { ownerId: number; expiresAt: number }>();
+
+function scheduleAppearancePush(delayMs = 800): void {
+	if (appearancePushTimer !== null) {
+		window.clearTimeout(appearancePushTimer);
+	}
+	appearancePushTimer = window.setTimeout(() => {
+		appearancePushTimer = null;
+		suppressSelfSyncUntil = Date.now() + 2500;
+		if (ServerPlayerIsInChatRoom()) {
+			ChatRoomCharacterUpdate(Player);
+		} else if (typeof ServerPlayerAppearanceSync === "function") {
+			ServerPlayerAppearanceSync();
+		}
+	}, delayMs);
+}
+
+function scheduleStorageSync(delayMs = 800): void {
+	if (storageSyncTimer !== null) {
+		window.clearTimeout(storageSyncTimer);
+	}
+	storageSyncTimer = window.setTimeout(() => {
+		storageSyncTimer = null;
+		syncStorage();
+	}, delayMs);
+}
 
 function sanitizeMemberNumbers(values?: unknown[]): number[] {
 	if (!Array.isArray(values)) return [];
@@ -198,12 +226,8 @@ export function removeLegacyDeviousPadlocks(): number {
 	syncStorage();
 
 	if (removedCount > 0) {
-		CharacterRefresh(Player, true);
-		if (ServerPlayerIsInChatRoom()) {
-			ChatRoomCharacterUpdate(Player);
-		} else if (typeof ServerPlayerAppearanceSync === "function") {
-			ServerPlayerAppearanceSync();
-		}
+		CharacterRefresh(Player, false);
+		scheduleAppearancePush(250);
 	}
 
 	return removedCount;
@@ -345,32 +369,35 @@ function normalizePropsForCompare(props: ItemProperties | ItemPropertiesMinimize
 	return result;
 }
 
-function applyProtectedProperties(
-	targetProperty: ItemProperties,
-	sourceProperty: ItemPropertiesMinimized | undefined
-): void {
-	const fromSaved: ItemProperties = {};
-	if (CommonIsObject(sourceProperty)) {
-		DEVIOUS_PADLOCK_ITEM_PROPERTIES_TO_COMPARE.forEach((p) => {
-			if (
-				Object.hasOwn(sourceProperty, p) &&
-				(sourceProperty as Record<string, unknown>)[p] !== undefined
-			) {
-				(fromSaved as Record<string, unknown>)[p] =
-					(sourceProperty as Record<string, unknown>)[p];
-			}
-		});
+function buildRestoredItem(groupName: AssetGroupItemName, savedItem: SavedItem): Item | null {
+	const restoredItem = ServerBundledItemToAppearanceItem(Player.AssetFamily, {
+		Name: savedItem.name,
+		Color: cloneDeep(savedItem.color),
+		Craft: savedItem.craft ? cloneDeep(savedItem.craft) : undefined,
+		Property: savedItem.property ? cloneDeep(savedItem.property) : undefined,
+		Group: groupName
+	});
+	if (!restoredItem || restoredItem.Asset?.Name !== savedItem.name) {
+		return null;
+	}
+	restoredItem.Property ??= {};
+	return restoredItem;
+}
+
+function copyRestoredProperties(targetItem: Item, restoredSource: Item): void {
+	targetItem.Property ??= {};
+	const sourceProps = restoredSource.Property ?? {};
+
+	for (const key of Object.keys(sourceProps)) {
+		const value = (sourceProps as Record<string, unknown>)[key];
+		if (value !== undefined) {
+			(targetItem.Property as Record<string, unknown>)[key] = cloneDeep(value);
+		}
 	}
 
 	for (const p of DEVIOUS_PADLOCK_ITEM_PROPERTIES_TO_COMPARE) {
-		if (Object.prototype.hasOwnProperty.call(fromSaved, p)) {
-			(targetProperty as Record<string, unknown>)[p] = cloneDeep(
-				(fromSaved as Record<string, unknown>)[p]
-			);
-		} else if (p === "TypeRecord") {
-			targetProperty.TypeRecord = {};
-		} else {
-			delete (targetProperty as Record<string, unknown>)[p];
+		if (!Object.prototype.hasOwnProperty.call(sourceProps, p) || (sourceProps as Record<string, unknown>)[p] === undefined) {
+			delete (targetItem.Property as Record<string, unknown>)[p];
 		}
 	}
 }
@@ -968,7 +995,9 @@ export async function changePadlockSettings(
 }
 
 function onAppearanceChange(source: Character, target: Character): void {
-	if (target.IsPlayer()) checkDeviousPadlocks(source, false);
+	if (!target.IsPlayer()) return;
+	if (source.IsPlayer() && Date.now() < suppressSelfSyncUntil) return;
+	checkDeviousPadlocks(source, false);
 }
 
 function checkDeviousPadlocks(sourceCharacter: Character, forceRestore = false): void {
@@ -984,6 +1013,7 @@ function checkDeviousPadlocks(sourceCharacter: Character, forceRestore = false):
 		let appearanceChanged = false;
 		let didRestoreAnySlot = false;
 		let sync = false;
+		const restoredGroups: AssetGroupItemName[] = [];
 
 		if (modStorage.deviousPadlock.itemGroups) {
 			const padlocksChangedItemNames: string[] = [];
@@ -1063,64 +1093,47 @@ function checkDeviousPadlocks(sourceCharacter: Character, forceRestore = false):
 						}
 
 						let newItem: Item | null = null;
+						const restoredTemplate = buildRestoredItem(groupName, savedItem);
 
-						if (nameSame && currentItem) {
-							if (savedItem.color) currentItem.Color = savedItem.color;
-							if (savedItem.craft) {
-								currentItem.Craft = cloneDeep(savedItem.craft);
-							} else {
-								delete currentItem.Craft;
-							}
+						if (restoredTemplate) {
+							basePadlock = ensureValidatedDeviousLock(restoredTemplate, groupName, owner, basePadlock);
+							ValidationSanitizeProperties(Player, restoredTemplate);
+							basePadlock = ensureValidatedDeviousLock(restoredTemplate, groupName, owner, basePadlock);
 
-							currentItem.Property ??= {};
-
-							applyProtectedProperties(currentItem.Property, savedItem.property);
-
-							basePadlock = ensureValidatedDeviousLock(currentItem, groupName, owner, basePadlock);
-							ValidationSanitizeProperties(Player, currentItem);
-							applyProtectedProperties(currentItem.Property, savedItem.property);
-							basePadlock = ensureValidatedDeviousLock(currentItem, groupName, owner, basePadlock);
-
-							newItem = currentItem;
-						} else {
-							// Remove any foreign item currently occupying the slot first so it cannot block restoring the original item
-							for (let i = Player.Appearance.length - 1; i >= 0; i--) {
-								if (Player.Appearance[i]?.Asset?.Group?.Name === groupName) {
-									Player.Appearance.splice(i, 1);
+							if (nameSame && currentItem) {
+								if (savedItem.color) currentItem.Color = cloneDeep(savedItem.color);
+								if (savedItem.craft) {
+									currentItem.Craft = cloneDeep(savedItem.craft);
+								} else {
+									delete currentItem.Craft;
 								}
-							}
-
-							const difficulty = savedAsset.Difficulty;
-							newItem = InventoryWear(Player, savedItem.name, groupName, savedItem.color, difficulty, Player.MemberNumber, savedItem.craft, false);
-
-							// Fallback if InventoryWear was blocked or returned a mismatched item
-							if (!newItem || newItem.Asset?.Name !== savedItem.name) {
+								copyRestoredProperties(currentItem, restoredTemplate);
+								basePadlock = ensureValidatedDeviousLock(currentItem, groupName, owner, basePadlock);
+								newItem = currentItem;
+							} else {
 								for (let i = Player.Appearance.length - 1; i >= 0; i--) {
 									if (Player.Appearance[i]?.Asset?.Group?.Name === groupName) {
 										Player.Appearance.splice(i, 1);
 									}
 								}
-								const bundledItem = ServerBundledItemToAppearanceItem(Player.AssetFamily, {
-									Name: savedItem.name,
-									Color: savedItem.color,
-									Craft: savedItem.craft,
-									Property: savedItem.property,
-									Group: groupName
-								});
-								if (bundledItem && bundledItem.Asset?.Name === savedItem.name) {
-									Player.Appearance.push(bundledItem);
-									newItem = bundledItem;
-								} else {
-									logger.warn(`Unable to restore saved item ${savedItem.name} on ${groupName}`);
-									continue;
+								Player.Appearance.push(restoredTemplate);
+								newItem = restoredTemplate;
+							}
+						} else {
+							for (let i = Player.Appearance.length - 1; i >= 0; i--) {
+								if (Player.Appearance[i]?.Asset?.Group?.Name === groupName) {
+									Player.Appearance.splice(i, 1);
 								}
 							}
-
+							const difficulty = savedAsset.Difficulty;
+							newItem = InventoryWear(Player, savedItem.name, groupName, savedItem.color, difficulty, Player.MemberNumber, savedItem.craft, false);
+							if (!newItem || newItem.Asset?.Name !== savedItem.name) {
+								logger.warn(`Unable to restore saved item ${savedItem.name} on ${groupName}`);
+								continue;
+							}
 							newItem.Property ??= {};
-							applyProtectedProperties(newItem.Property, savedItem.property);
 							basePadlock = ensureValidatedDeviousLock(newItem, groupName, owner, basePadlock);
 							ValidationSanitizeProperties(Player, newItem);
-							applyProtectedProperties(newItem.Property, savedItem.property);
 							basePadlock = ensureValidatedDeviousLock(newItem, groupName, owner, basePadlock);
 						}
 
@@ -1129,9 +1142,7 @@ function checkDeviousPadlocks(sourceCharacter: Character, forceRestore = false):
 							continue;
 						}
 
-						const afterSaveData = getSavedItemData(newItem);
-
-						modStorage.deviousPadlock.itemGroups[groupName]!.item = afterSaveData;
+						restoredGroups.push(groupName);
 						if (!padlockSame) {
 							padlocksChangedItemNames.push(newItem.Craft?.Name ? newItem.Craft.Name : newItem.Asset.Description);
 						}
@@ -1143,7 +1154,7 @@ function checkDeviousPadlocks(sourceCharacter: Character, forceRestore = false):
 				}
 			}
 
-			if (ServerPlayerIsInChatRoom() && didRestoreAnySlot) {
+			if (ServerPlayerIsInChatRoom() && didRestoreAnySlot && !forceRestore) {
 				if (padlocksChangedItemNames.length === 1) {
 					messagesManager.sendAction(`Devious padlock appears again on ${getNickname(Player)}'s ${padlocksChangedItemNames[0]}`);
 				}
@@ -1212,15 +1223,44 @@ function checkDeviousPadlocks(sourceCharacter: Character, forceRestore = false):
 		}
 
 		if (appearanceChanged) {
-			CharacterRefresh(Player, true);
-			if (ServerPlayerIsInChatRoom()) {
-				ChatRoomCharacterUpdate(Player);
-			} else if (typeof ServerPlayerAppearanceSync === "function") {
-				ServerPlayerAppearanceSync();
+			CharacterRefresh(Player, false);
+			for (const restoredGroup of restoredGroups) {
+				const refreshedItem = InventoryGet(Player, restoredGroup);
+				if (refreshedItem && modStorage.deviousPadlock.itemGroups?.[restoredGroup]) {
+					modStorage.deviousPadlock.itemGroups[restoredGroup]!.item = getSavedItemData(refreshedItem);
+				}
 			}
+			scheduleAppearancePush(forceRestore ? 900 : 350);
+		}
+
+		if (sync) {
+			scheduleStorageSync(forceRestore ? 900 : 350);
 		}
 	} finally {
 		isCheckingDeviousPadlocks = false;
+	}
+}
+
+function checkDeviousPadlocksTimers(): void {
+	if (!modStorage.deviousPadlock.itemGroups || deviousPadlockTriggerCooldown.state) return;
+	let didUnlock = false;
+	for (const _groupName in modStorage.deviousPadlock.itemGroups ?? {}) {
+		const groupName = _groupName as AssetGroupItemName;
+		const unlockTime = getPadlockSettings(Player, groupName)?.unlockTime;
+		const item = InventoryGet(Player, groupName);
+		if (!item) continue;
+		if (unlockTime && new Date(unlockTime) < new Date()) {
+			const itemName = smartGetItemName(item);
+			messagesManager.sendAction(`The devious padlock opens on ${getNickname(Player)}'s ${itemName} with loud click`);
+			delete modStorage.deviousPadlock.itemGroups[groupName];
+			unsyncItemGroups([groupName], false);
+			InventoryUnlock(Player, groupName);
+			didUnlock = true;
+		}
+	}
+	if (didUnlock) {
+		scheduleStorageSync(250);
+		scheduleAppearancePush(250);
 	}
 }
 
@@ -1435,11 +1475,11 @@ export async function loadDeviousPadlock(): Promise<void> {
 	if (pruneOrphanedSyncEntries()) {
 		needsSync = true;
 	}
-	if (shouldPushChatRoomUpdate && ServerPlayerIsInChatRoom()) {
-		ChatRoomCharacterUpdate(Player);
+	if (shouldPushChatRoomUpdate) {
+		scheduleAppearancePush(900);
 	}
 	if (needsSync) {
-		syncStorage();
+		scheduleStorageSync(900);
 	}
 	checkDeviousPadlocks(Player, true);
 	setInterval(checkDeviousPadlocksTimers, 1000);
