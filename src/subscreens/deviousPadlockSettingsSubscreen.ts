@@ -14,6 +14,7 @@ import {
     isDeviousLock,
     isItemGroupSyncedWithConfig,
     KeyHolderMinimumRole,
+    runDogsInternalAction,
     syncPadlockConfigurationWithItemGroups,
     unsyncItemGroups,
     validatePadlockSettingsUpdate
@@ -137,6 +138,7 @@ export class DeviousPadlockSettingsSubscreen extends BaseSubscreen {
             memberNumbers: [...(this.padlockSettings.memberNumbers ?? [])],
             note: this.padlockSettings.note,
             preventCheatCommands: this.padlockSettings.preventCheatCommands,
+            preventCheatButtons: this.padlockSettings.preventCheatButtons,
             unlockTime: this.padlockSettings.unlockTime,
             combinationToUnlock: this.combinationToUnlock.value || undefined,
             combinationToLock: this.combinationToLock.wasChanged ? {
@@ -470,6 +472,7 @@ export class DeviousPadlockSettingsSubscreen extends BaseSubscreen {
         this.padlockSettings.minimumRole ??= KeyHolderMinimumRole.EVERYONE_EXCEPT_WEARER;
         this.padlockSettings.memberNumbers ??= [];
         this.padlockSettings.preventCheatCommands ??= false;
+        this.padlockSettings.preventCheatButtons ??= false;
         this.padlockSettings.baseLock ??= BasePadlock.EXCLUSIVE;
         this.padlockSettings.note ??= "";
 
@@ -701,7 +704,7 @@ export class DeviousPadlockSettingsSubscreen extends BaseSubscreen {
                                             const itemName = currentItem ? smartGetItemName(currentItem) : this.itemGroupName;
                                             delete modStorage.deviousPadlock.itemGroups![this.itemGroupName];
                                             unsyncItemGroups([this.itemGroupName], false);
-                                            InventoryUnlock(Player, this.itemGroupName);
+                                            runDogsInternalAction(() => InventoryUnlock(Player, this.itemGroupName));
                                             ChatRoomCharacterUpdate(Player);
                                             syncStorage();
                                             messagesManager.sendAction(
@@ -1040,6 +1043,27 @@ export class DeviousPadlockSettingsSubscreen extends BaseSubscreen {
                                 this.padlockSettings.preventCheatCommands = !this.padlockSettings.preventCheatCommands;
                             }
                         });
+
+                        this.createCheckbox({
+                            text: "Prevent cheat mod buttons & bypasses (e.g. UltraBC)",
+                            x: 100,
+                            y: 300,
+                            width: 950,
+                            isChecked: this.padlockSettings.preventCheatButtons!,
+                            isDisabled: () => !this.canEdit(),
+                            onChange: () => {
+                                this.padlockSettings.preventCheatButtons = !this.padlockSettings.preventCheatButtons;
+                            }
+                        });
+
+                        this.createText({
+                            text: "Blocks unauthorized release, unlock, item-removal, item-replacement, outfit-override, and force-leave buttons from external mods (such as UltraBC) while keeping official Bondage Club safewords and keyholders working normally.",
+                            x: 100,
+                            y: 400,
+                            width: 950,
+                            withBackground: true,
+                            padding: 2
+                        });
                     }
                 },
                 this.mode === "inspect-padlock" && {
@@ -1255,6 +1279,7 @@ export class DeviousPadlockSettingsSubscreen extends BaseSubscreen {
                                     memberNumbers: restSync.memberNumbers,
                                     note: restSync.note,
                                     preventCheatCommands: restSync.preventCheatCommands,
+                                    preventCheatButtons: restSync.preventCheatButtons,
                                     unlockTime: restSync.unlockTime
                                 };
                                 if (this.syncingSelectedProfile.settings?.combination) {
