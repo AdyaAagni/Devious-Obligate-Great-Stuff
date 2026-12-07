@@ -37,19 +37,8 @@ export class PadlockConfigDto implements DeviousPadlockUpdateData {
     preventCheatCommands?: boolean;
 
     @IsOptional()
-    @IsString()
-    @ValidateWith((obj: PadlockConfigDto) => {
-        // Allow empty string so keyholders can remotely clear the timer
-        if (obj.unlockTime === "") return true;
-        const date = new Date(obj.unlockTime ?? "");
-        return !isNaN(date.getTime());
-    }, { message: "unlockTime must be a valid ISO date string" })
-    unlockTime?: string;
-
-    @IsOptional()
-    @Type(() => CombinationToLockDto)
-    @ValidateNested()
-    combinationToLock?: CombinationToLockDto;
+    @IsBoolean()
+    preventCheatButtons?: boolean;
 
     @IsOptional()
     @IsString()
