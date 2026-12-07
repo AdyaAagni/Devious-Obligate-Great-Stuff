@@ -1,5 +1,5 @@
 import { DeviousPadlockUpdateData } from "src/modules/deviousPadlock";
-import { IsArray, Type, ValidateNested, } from "zois-core/validation";
+import { IsArray, IsNumber, IsOptional, Type, ValidateNested } from "zois-core/validation";
 import { PadlockConfigDto } from "./updatePadlockMessageDto";
 import { ValidateWith } from "./decorators";
 
@@ -16,4 +16,8 @@ export class SyncPadlockMessageDto {
         });
     })
     groupNames!: AssetGroupItemName[];
+
+    @IsOptional()
+    @IsNumber()
+    targetMemberNumber?: number;
 }
