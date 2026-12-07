@@ -1,4 +1,4 @@
-import { IsString } from "zois-core/validation";
+import { IsNumber, IsOptional, IsString } from "zois-core/validation";
 import { ValidateWith } from "./decorators";
 
 export class RemovePadlockMessageDto {
@@ -11,4 +11,8 @@ export class RemovePadlockMessageDto {
         return !!g && g.IsItem();
     })
     groupName!: AssetGroupItemName;
+
+    @IsOptional()
+    @IsNumber()
+    targetMemberNumber?: number;
 }

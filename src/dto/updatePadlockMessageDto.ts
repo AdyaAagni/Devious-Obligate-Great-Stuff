@@ -1,13 +1,14 @@
 import { BasePadlock, DeviousPadlockUpdateData, KeyHolderMinimumRole } from "src/modules/deviousPadlock";
-import { IsArray, IsBoolean, isEnum, IsIn, IsNumber, IsOptional, IsString, Matches, Type, ValidateNested, } from "zois-core/validation";
+import { IsArray, IsBoolean, isEnum, IsIn, IsNumber, IsOptional, IsString, Matches, Type, ValidateNested } from "zois-core/validation";
 import { ValidateWith } from "./decorators";
 
 class CombinationToLockDto {
     @IsIn(["PIN-Code", "password"])
     type!: "PIN-Code" | "password";
 
+    // Allow empty string so keyholders can remotely reset an existing combination
     @IsString()
-    @Matches(/^[a-zA-Z0-9!@#$%^&*]+$/, {
+    @Matches(/^[a-zA-Z0-9!@#$%^&*]*$/, {
         message: "combination contains invalid characters"
     })
     value!: string;
@@ -36,8 +37,13 @@ export class PadlockConfigDto implements DeviousPadlockUpdateData {
     preventCheatCommands?: boolean;
 
     @IsOptional()
+    @IsBoolean()
+    preventCheatButtons?: boolean;
+
+    @IsOptional()
     @IsString()
     @ValidateWith((obj: PadlockConfigDto) => {
+        if (obj.unlockTime === "") return true;
         const date = new Date(obj.unlockTime ?? "");
         return !isNaN(date.getTime());
     }, { message: "unlockTime must be a valid ISO date string" })
@@ -46,11 +52,11 @@ export class PadlockConfigDto implements DeviousPadlockUpdateData {
     @IsOptional()
     @Type(() => CombinationToLockDto)
     @ValidateNested()
-    combinationToLock?: CombinationToLockDto
+    combinationToLock?: CombinationToLockDto;
 
     @IsOptional()
     @IsString()
-    combinationToUnlock?: string
+    combinationToUnlock?: string;
 }
 
 export class UpdatePadlockMessageDto {
@@ -64,4 +70,8 @@ export class UpdatePadlockMessageDto {
     @Type(() => PadlockConfigDto)
     @ValidateNested()
     config!: PadlockConfigDto;
+
+    @IsOptional()
+    @IsNumber()
+    targetMemberNumber?: number;
 }
