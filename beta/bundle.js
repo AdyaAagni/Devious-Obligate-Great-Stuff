@@ -12046,7 +12046,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
         isRedWarning: true,
         bodyLines: [
           "WARNING: This action will immediately unlock and remove ALL legacy Devious Padlocks currently on your character (including locks from older DOGS versions and Experimental 1.0).",
-          "New padlocks created with Experimental 1.01+ (Honest Locks) and regular Bondage Club padlocks will NOT be affected.",
+          "New padlocks created with Experimental 1.01+ and regular Bondage Club padlocks will NOT be affected.",
           "Do you want to proceed to the final confirmation?"
         ],
         confirmText: "Continue",
@@ -12342,10 +12342,8 @@ One of mods you are using is using an old version of SDK. It will work for now b
         "Hardened padlock update, sync, placement, and removal packets with strict target verification and per-slot permission validation.",
         "Prevented stale sync rules or room sync events from overwriting new locks or spawning unintended locks.",
         "Fixed the Member Numbers editor for Exclusive Padlocks so member numbers can now be added, viewed, and removed reliably.",
-        "Added internal 'Honest Lock' tagging for all newly placed Devious Padlocks.",
-        "Added a legacy lock cleanup button (Unlock icon) in the DOGS main menu with a two-step warning confirmation to safely remove old/incompatible Devious Padlocks (including Experimental 1.0 locks) without affecting Honest Locks or normal Bondage Club locks.",
-        "Added a startup warning if an older or duplicate version of DOGS is still enabled in FUSAM.",
-        "Translated all custom messages, warnings, and changelog entries into English."
+        "Added a legacy lock cleanup button (Unlock icon) in the DOGS main menu with a two-step warning confirmation to safely remove old/incompatible Devious Padlocks (including Experimental 1.0 locks) without affecting new Experimental 1.01+ locks or normal Bondage Club locks.",
+        "Added a startup warning if an older or duplicate version of DOGS is still enabled in FUSAM."
       ]
     }
   ];
