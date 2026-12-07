@@ -9750,7 +9750,33 @@ One of mods you are using is using an old version of SDK. It will work for now b
   var hasLoadedDeviousPadlock = false;
   var isOpeningInspectScreen = false;
   var isCheckingDeviousPadlocks = false;
+  var appearancePushTimer = null;
+  var storageSyncTimer = null;
+  var suppressSelfSyncUntil = 0;
   var pendingRemoteDeviousPadlocks = /* @__PURE__ */ new Map();
+  function scheduleAppearancePush(delayMs = 800) {
+    if (appearancePushTimer !== null) {
+      window.clearTimeout(appearancePushTimer);
+    }
+    appearancePushTimer = window.setTimeout(() => {
+      appearancePushTimer = null;
+      suppressSelfSyncUntil = Date.now() + 2500;
+      if (ServerPlayerIsInChatRoom()) {
+        ChatRoomCharacterUpdate(Player);
+      } else if (typeof ServerPlayerAppearanceSync === "function") {
+        ServerPlayerAppearanceSync();
+      }
+    }, delayMs);
+  }
+  function scheduleStorageSync(delayMs = 800) {
+    if (storageSyncTimer !== null) {
+      window.clearTimeout(storageSyncTimer);
+    }
+    storageSyncTimer = window.setTimeout(() => {
+      storageSyncTimer = null;
+      syncStorage();
+    }, delayMs);
+  }
   function sanitizeMemberNumbers(values) {
     if (!Array.isArray(values)) return [];
     const unique = /* @__PURE__ */ new Set();
@@ -9815,12 +9841,8 @@ One of mods you are using is using an old version of SDK. It will work for now b
     pruneOrphanedSyncEntries();
     syncStorage();
     if (removedCount > 0) {
-      CharacterRefresh(Player, true);
-      if (ServerPlayerIsInChatRoom()) {
-        ChatRoomCharacterUpdate(Player);
-      } else if (typeof ServerPlayerAppearanceSync === "function") {
-        ServerPlayerAppearanceSync();
-      }
+      CharacterRefresh(Player, false);
+      scheduleAppearancePush(250);
     }
     return removedCount;
   }
@@ -9939,24 +9961,32 @@ One of mods you are using is using an old version of SDK. It will work for now b
     }
     return result;
   }
-  function applyProtectedProperties(targetProperty, sourceProperty) {
-    const fromSaved = {};
-    if (CommonIsObject(sourceProperty)) {
-      DEVIOUS_PADLOCK_ITEM_PROPERTIES_TO_COMPARE.forEach((p) => {
-        if (Object.hasOwn(sourceProperty, p) && sourceProperty[p] !== void 0) {
-          fromSaved[p] = sourceProperty[p];
-        }
-      });
+  function buildRestoredItem(groupName, savedItem) {
+    const restoredItem = ServerBundledItemToAppearanceItem(Player.AssetFamily, {
+      Name: savedItem.name,
+      Color: cloneDeep_default(savedItem.color),
+      Craft: savedItem.craft ? cloneDeep_default(savedItem.craft) : void 0,
+      Property: savedItem.property ? cloneDeep_default(savedItem.property) : void 0,
+      Group: groupName
+    });
+    if (!restoredItem || restoredItem.Asset?.Name !== savedItem.name) {
+      return null;
+    }
+    restoredItem.Property ??= {};
+    return restoredItem;
+  }
+  function copyRestoredProperties(targetItem, restoredSource) {
+    targetItem.Property ??= {};
+    const sourceProps = restoredSource.Property ?? {};
+    for (const key of Object.keys(sourceProps)) {
+      const value = sourceProps[key];
+      if (value !== void 0) {
+        targetItem.Property[key] = cloneDeep_default(value);
+      }
     }
     for (const p of DEVIOUS_PADLOCK_ITEM_PROPERTIES_TO_COMPARE) {
-      if (Object.prototype.hasOwnProperty.call(fromSaved, p)) {
-        targetProperty[p] = cloneDeep_default(
-          fromSaved[p]
-        );
-      } else if (p === "TypeRecord") {
-        targetProperty.TypeRecord = {};
-      } else {
-        delete targetProperty[p];
+      if (!Object.prototype.hasOwnProperty.call(sourceProps, p) || sourceProps[p] === void 0) {
+        delete targetItem.Property[p];
       }
     }
   }
@@ -10413,7 +10443,9 @@ One of mods you are using is using an old version of SDK. It will work for now b
     syncStorage();
   }
   function onAppearanceChange(source, target) {
-    if (target.IsPlayer()) checkDeviousPadlocks(source, false);
+    if (!target.IsPlayer()) return;
+    if (source.IsPlayer() && Date.now() < suppressSelfSyncUntil) return;
+    checkDeviousPadlocks(source, false);
   }
   function checkDeviousPadlocks(sourceCharacter, forceRestore = false) {
     if (!modStorage.deviousPadlock?.state) return;
@@ -10426,6 +10458,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
       let appearanceChanged = false;
       let didRestoreAnySlot = false;
       let sync = false;
+      const restoredGroups = [];
       if (modStorage.deviousPadlock.itemGroups) {
         const padlocksChangedItemNames = [];
         for (const group in modStorage.deviousPadlock.itemGroups ?? {}) {
@@ -10486,20 +10519,30 @@ One of mods you are using is using an old version of SDK. It will work for now b
                 continue;
               }
               let newItem = null;
-              if (nameSame && currentItem) {
-                if (savedItem.color) currentItem.Color = savedItem.color;
-                if (savedItem.craft) {
-                  currentItem.Craft = cloneDeep_default(savedItem.craft);
+              const restoredTemplate = buildRestoredItem(groupName, savedItem);
+              if (restoredTemplate) {
+                basePadlock = ensureValidatedDeviousLock(restoredTemplate, groupName, owner, basePadlock);
+                ValidationSanitizeProperties(Player, restoredTemplate);
+                basePadlock = ensureValidatedDeviousLock(restoredTemplate, groupName, owner, basePadlock);
+                if (nameSame && currentItem) {
+                  if (savedItem.color) currentItem.Color = cloneDeep_default(savedItem.color);
+                  if (savedItem.craft) {
+                    currentItem.Craft = cloneDeep_default(savedItem.craft);
+                  } else {
+                    delete currentItem.Craft;
+                  }
+                  copyRestoredProperties(currentItem, restoredTemplate);
+                  basePadlock = ensureValidatedDeviousLock(currentItem, groupName, owner, basePadlock);
+                  newItem = currentItem;
                 } else {
-                  delete currentItem.Craft;
+                  for (let i = Player.Appearance.length - 1; i >= 0; i--) {
+                    if (Player.Appearance[i]?.Asset?.Group?.Name === groupName) {
+                      Player.Appearance.splice(i, 1);
+                    }
+                  }
+                  Player.Appearance.push(restoredTemplate);
+                  newItem = restoredTemplate;
                 }
-                currentItem.Property ??= {};
-                applyProtectedProperties(currentItem.Property, savedItem.property);
-                basePadlock = ensureValidatedDeviousLock(currentItem, groupName, owner, basePadlock);
-                ValidationSanitizeProperties(Player, currentItem);
-                applyProtectedProperties(currentItem.Property, savedItem.property);
-                basePadlock = ensureValidatedDeviousLock(currentItem, groupName, owner, basePadlock);
-                newItem = currentItem;
               } else {
                 for (let i = Player.Appearance.length - 1; i >= 0; i--) {
                   if (Player.Appearance[i]?.Asset?.Group?.Name === groupName) {
@@ -10509,39 +10552,19 @@ One of mods you are using is using an old version of SDK. It will work for now b
                 const difficulty = savedAsset.Difficulty;
                 newItem = InventoryWear(Player, savedItem.name, groupName, savedItem.color, difficulty, Player.MemberNumber, savedItem.craft, false);
                 if (!newItem || newItem.Asset?.Name !== savedItem.name) {
-                  for (let i = Player.Appearance.length - 1; i >= 0; i--) {
-                    if (Player.Appearance[i]?.Asset?.Group?.Name === groupName) {
-                      Player.Appearance.splice(i, 1);
-                    }
-                  }
-                  const bundledItem = ServerBundledItemToAppearanceItem(Player.AssetFamily, {
-                    Name: savedItem.name,
-                    Color: savedItem.color,
-                    Craft: savedItem.craft,
-                    Property: savedItem.property,
-                    Group: groupName
-                  });
-                  if (bundledItem && bundledItem.Asset?.Name === savedItem.name) {
-                    Player.Appearance.push(bundledItem);
-                    newItem = bundledItem;
-                  } else {
-                    logger.warn(`Unable to restore saved item ${savedItem.name} on ${groupName}`);
-                    continue;
-                  }
+                  logger.warn(`Unable to restore saved item ${savedItem.name} on ${groupName}`);
+                  continue;
                 }
                 newItem.Property ??= {};
-                applyProtectedProperties(newItem.Property, savedItem.property);
                 basePadlock = ensureValidatedDeviousLock(newItem, groupName, owner, basePadlock);
                 ValidationSanitizeProperties(Player, newItem);
-                applyProtectedProperties(newItem.Property, savedItem.property);
                 basePadlock = ensureValidatedDeviousLock(newItem, groupName, owner, basePadlock);
               }
               if (newItem.Asset?.Name !== savedItem.name) {
                 logger.warn(`Refusing to overwrite saved item ${savedItem.name} with ${newItem.Asset?.Name} on ${groupName}`);
                 continue;
               }
-              const afterSaveData = getSavedItemData(newItem);
-              modStorage.deviousPadlock.itemGroups[groupName].item = afterSaveData;
+              restoredGroups.push(groupName);
               if (!padlockSame) {
                 padlocksChangedItemNames.push(newItem.Craft?.Name ? newItem.Craft.Name : newItem.Asset.Description);
               }
@@ -10551,7 +10574,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
             }
           }
         }
-        if (ServerPlayerIsInChatRoom() && didRestoreAnySlot) {
+        if (ServerPlayerIsInChatRoom() && didRestoreAnySlot && !forceRestore) {
           if (padlocksChangedItemNames.length === 1) {
             messagesManager.sendAction(`Devious padlock appears again on ${getNickname(Player)}'s ${padlocksChangedItemNames[0]}`);
           }
@@ -10596,16 +10619,18 @@ One of mods you are using is using an old version of SDK. It will work for now b
           }
         });
       }
-      if (sync) {
-        syncStorage();
-      }
       if (appearanceChanged) {
-        CharacterRefresh(Player, true);
-        if (ServerPlayerIsInChatRoom()) {
-          ChatRoomCharacterUpdate(Player);
-        } else if (typeof ServerPlayerAppearanceSync === "function") {
-          ServerPlayerAppearanceSync();
+        CharacterRefresh(Player, false);
+        for (const restoredGroup of restoredGroups) {
+          const refreshedItem = InventoryGet(Player, restoredGroup);
+          if (refreshedItem && modStorage.deviousPadlock.itemGroups?.[restoredGroup]) {
+            modStorage.deviousPadlock.itemGroups[restoredGroup].item = getSavedItemData(refreshedItem);
+          }
         }
+        scheduleAppearancePush(forceRestore ? 900 : 350);
+      }
+      if (sync) {
+        scheduleStorageSync(forceRestore ? 900 : 350);
       }
     } finally {
       isCheckingDeviousPadlocks = false;
@@ -10624,13 +10649,13 @@ One of mods you are using is using an old version of SDK. It will work for now b
         messagesManager.sendAction(`The devious padlock opens on ${getNickname(Player)}'s ${itemName} with loud click`);
         delete modStorage.deviousPadlock.itemGroups[groupName];
         unsyncItemGroups([groupName], false);
-        syncStorage();
         InventoryUnlock(Player, groupName);
         didUnlock = true;
       }
     }
     if (didUnlock) {
-      ChatRoomCharacterUpdate(Player);
+      scheduleStorageSync(250);
+      scheduleAppearancePush(250);
     }
   }
   async function hashCombination(combination) {
@@ -10797,11 +10822,11 @@ One of mods you are using is using an old version of SDK. It will work for now b
     if (pruneOrphanedSyncEntries()) {
       needsSync = true;
     }
-    if (shouldPushChatRoomUpdate && ServerPlayerIsInChatRoom()) {
-      ChatRoomCharacterUpdate(Player);
+    if (shouldPushChatRoomUpdate) {
+      scheduleAppearancePush(900);
     }
     if (needsSync) {
-      syncStorage();
+      scheduleStorageSync(900);
     }
     checkDeviousPadlocks(Player, true);
     setInterval(checkDeviousPadlocksTimers, 1e3);
