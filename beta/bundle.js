@@ -9576,6 +9576,8 @@ One of mods you are using is using an old version of SDK. It will work for now b
     note;
     preventCheatCommands;
     preventCheatButtons;
+    unlockTime;
+    combinationToLock;
     combinationToUnlock;
   };
   __decorateClass([
@@ -9603,6 +9605,20 @@ One of mods you are using is using an old version of SDK. It will work for now b
     IsOptional(),
     IsBoolean()
   ], PadlockConfigDto.prototype, "preventCheatButtons", 2);
+  __decorateClass([
+    IsOptional(),
+    IsString(),
+    ValidateWith((obj) => {
+      if (obj.unlockTime === "") return true;
+      const date = new Date(obj.unlockTime ?? "");
+      return !isNaN(date.getTime());
+    }, { message: "unlockTime must be a valid ISO date string" })
+  ], PadlockConfigDto.prototype, "unlockTime", 2);
+  __decorateClass([
+    IsOptional(),
+    Type(() => CombinationToLockDto),
+    ValidateNested()
+  ], PadlockConfigDto.prototype, "combinationToLock", 2);
   __decorateClass([
     IsOptional(),
     IsString()
