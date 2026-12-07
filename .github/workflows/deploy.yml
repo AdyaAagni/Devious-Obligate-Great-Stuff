@@ -1,8 +1,10 @@
 name: Deploy DOGS
+
 permissions:
   contents: write
   pages: write
   id-token: write
+
 on:
   workflow_dispatch:
 
@@ -17,12 +19,12 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
-        
+
       - name: Install pnpm
         uses: pnpm/action-setup@v4
         with:
           version: 9
-          
+
       - name: Use Node.js ${{ matrix.node-version }}
         uses: actions/setup-node@v4
         with:
@@ -31,12 +33,32 @@ jobs:
 
       - name: Install dependencies
         run: pnpm i
-        
+
       - name: Build project
         run: pnpm build
 
-      - name: Deploy
+      # Deploys to the root of gh-pages when triggered on the "main" branch,
+      # while preserving the /beta directory from cleanup.
+      - name: Deploy (Main)
+        if: github.ref_name == 'main'
         uses: JamesIves/github-pages-deploy-action@v4.6.4
         with:
           branch: gh-pages
           folder: dist
+          clean: true
+          clean-exclude: |
+            beta
+            beta/**
+          commit-message: "Deploy DOGS (Main)"
+
+      # Deploys into /beta/ on gh-pages when triggered on the "beta" branch,
+      # leaving the public main build in the root untouched.
+      - name: Deploy (Beta)
+        if: github.ref_name == 'beta'
+        uses: JamesIves/github-pages-deploy-action@v4.6.4
+        with:
+          branch: gh-pages
+          folder: dist
+          target-folder: beta
+          clean: true
+          commit-message: "Deploy DOGS (Beta)"
