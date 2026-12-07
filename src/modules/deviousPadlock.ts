@@ -10,10 +10,20 @@ import { remoteControlIsInteracting } from "./remoteControl";
 import { smartGetItemName } from "zois-core/wardrobe";
 import { SyncPadlockMessageDto } from "dto/syncPadlockMessageDto";
 import { UpdatePadlockMessageDto } from "dto/updatePadlockMessageDto";
-import { CRAFTING_PARTIAL_KEYS, DEVIOUS_PADLOCK_COOLDOWN_TIME, DEVIOUS_PADLOCK_ITEM_PROPERTIES_TO_COMPARE, DEVIOUS_PADLOCK_MAX_TRIGGER_COUNT, DEVIOUS_PADLOCK_MINIMUM_FIRST_TRIGGER_INTERVAL, KNOWN_CHEAT_COMMANDS } from "src/constants";
+import {
+	CRAFTING_PARTIAL_KEYS,
+	DEVIOUS_PADLOCK_COOLDOWN_TIME,
+	DEVIOUS_PADLOCK_ITEM_PROPERTIES_TO_COMPARE,
+	DEVIOUS_PADLOCK_MAX_TRIGGER_COUNT,
+	DEVIOUS_PADLOCK_MINIMUM_FIRST_TRIGGER_INTERVAL,
+	KNOWN_CHEAT_COMMANDS
+} from "src/constants";
 import { logger } from "zois-core/logging";
 import { getText } from "zois-core/localization";
 import { RemovePadlockMessageDto } from "src/dto/removePadlockMessageDto";
+
+// Internal marker for all locks created with Experimental 1.01+ so legacy locks can be safely identified and cleaned up
+export const HONEST_LOCK_MARKER = "Honest Lock";
 
 export const deviousPadlock: AssetDefinition.Item = {
 	Effect: [],
@@ -24,14 +34,14 @@ export const deviousPadlock: AssetDefinition.Item = {
 	Value: 70,
 	Wear: false,
 	RemoveTime: 1000,
-	DynamicDescription(C) { return getText("common.devious_padlock") },
+	DynamicDescription(C) { return getText("common.devious_padlock"); },
 };
 
 export enum BasePadlock {
 	OWNER = "OwnerPadlock",
 	EXCLUSIVE = "ExclusivePadlock",
 	LOVERS = "LoversPadlock",
-};
+}
 
 export enum PutPadlockMinimumRole {
 	PUBLIC = 3,
@@ -39,7 +49,7 @@ export enum PutPadlockMinimumRole {
 	WHITELIST = 1,
 	LOVER = 2,
 	OWNER = 4
-};
+}
 
 export enum KeyHolderMinimumRole {
 	EVERYONE_EXCEPT_WEARER = 0,
@@ -48,7 +58,7 @@ export enum KeyHolderMinimumRole {
 	FAMILY = 1,
 	LOVER = 2,
 	OWNER = 3
-};
+}
 
 export interface DeviousPadlockUpdateData {
 	baseLock?: DeviousPadlockSettings["baseLock"]
@@ -62,11 +72,12 @@ export interface DeviousPadlockUpdateData {
 		value: string
 	}
 	combinationToUnlock?: string
-};
+}
 
 export interface DeviousPadlockSettings {
 	item: SavedItem
 	owner: number
+	lockTag?: string
 	baseLock?: BasePadlock
 	minimumRole?: KeyHolderMinimumRole
 	memberNumbers?: number[]
@@ -95,6 +106,136 @@ let isCheckingDeviousPadlocks = false;
 
 const pendingRemoteDeviousPadlocks = new Map<AssetGroupItemName, { ownerId: number; expiresAt: number }>();
 
+function sanitizeMemberNumbers(values?: unknown[]): number[] {
+	if (!Array.isArray(values)) return [];
+	const unique = new Set<number>();
+	for (const raw of values) {
+		const parsed = typeof raw === "number" ? raw : Number.parseInt(String(raw), 10);
+		if (Number.isInteger(parsed) && parsed >= 0) {
+			unique.add(parsed);
+		}
+	}
+	return [...unique];
+}
+
+export function isHonestLock(groupName: AssetGroupItemName, target: Character = Player): boolean {
+	const entry = target.IsPlayer()
+		? modStorage.deviousPadlock?.itemGroups?.[groupName]
+		: target.DOGS?.deviousPadlock?.itemGroups?.[groupName];
+	return entry?.lockTag === HONEST_LOCK_MARKER;
+}
+
+/**
+ * Removes all legacy Devious Padlocks from the player (including locks from older DOGS versions
+ * and Experimental 1.0), while preserving normal Bondage Club padlocks and new "Honest Lock" padlocks.
+ */
+export function removeLegacyDeviousPadlocks(): number {
+	const itemGroups = modStorage.deviousPadlock?.itemGroups ?? {};
+	const legacyGroups = new Set<AssetGroupItemName>();
+
+	// 1. Collect all stored Devious Padlocks that do not carry the "Honest Lock" marker
+	for (const rawGroup of Object.keys(itemGroups)) {
+		const groupName = rawGroup as AssetGroupItemName;
+		const entry = itemGroups[groupName];
+		if (!entry) continue;
+		if (entry.lockTag !== HONEST_LOCK_MARKER) {
+			legacyGroups.add(groupName);
+		}
+	}
+
+	// 2. Also detect stray/orphaned legacy Devious Padlocks directly on worn items
+	for (const item of Player.Appearance) {
+		const groupName = item.Asset?.Group?.Name as AssetGroupItemName | undefined;
+		if (!groupName) continue;
+		const hasDeviousFlag =
+			item.Property?.IsDeviousLock === true ||
+			(typeof item.Property?.LockMessage === "string" && item.Property.LockMessage.startsWith("\u200b"));
+		if (!hasDeviousFlag) continue;
+		if (!isHonestLock(groupName, Player)) {
+			legacyGroups.add(groupName);
+		}
+	}
+
+	let removedCount = 0;
+
+	for (const groupName of legacyGroups) {
+		const storedEntry = modStorage.deviousPadlock?.itemGroups?.[groupName];
+		const currentItem = InventoryGet(Player, groupName);
+
+		if (modStorage.deviousPadlock?.itemGroups?.[groupName]) {
+			delete modStorage.deviousPadlock.itemGroups[groupName];
+		}
+		unsyncItemGroups([groupName], false);
+		pendingRemoteDeviousPadlocks.delete(groupName);
+
+		let unlockedItem = false;
+		if (currentItem) {
+			const hasDeviousFlag =
+				currentItem.Property?.IsDeviousLock === true ||
+				(typeof currentItem.Property?.LockMessage === "string" && currentItem.Property.LockMessage.startsWith("\u200b"));
+			const matchesStoredItem =
+				storedEntry?.item?.name === currentItem.Asset?.Name &&
+				!!currentItem.Property?.LockedBy &&
+				Object.values(BasePadlock).includes(currentItem.Property.LockedBy as BasePadlock);
+
+			if (hasDeviousFlag || matchesStoredItem) {
+				if (currentItem.Property) {
+					delete currentItem.Property.IsDeviousLock;
+					delete (currentItem.Property as Record<string, unknown>).HonestLock;
+				}
+				InventoryUnlock(Player, groupName);
+				unlockedItem = true;
+			}
+		}
+
+		if (storedEntry || unlockedItem) {
+			removedCount++;
+		}
+	}
+
+	// 3. Clean up any orphaned sync entries referencing removed or nonexistent slots
+	pruneOrphanedSyncEntries();
+	syncStorage();
+
+	if (removedCount > 0) {
+		CharacterRefresh(Player, true);
+		if (ServerPlayerIsInChatRoom()) {
+			ChatRoomCharacterUpdate(Player);
+		} else if (typeof ServerPlayerAppearanceSync === "function") {
+			ServerPlayerAppearanceSync();
+		}
+	}
+
+	return removedCount;
+}
+
+function pruneOrphanedSyncEntries(): boolean {
+	if (!Array.isArray(modStorage.deviousPadlock?.synced)) return false;
+	const itemGroups = modStorage.deviousPadlock.itemGroups ?? {};
+	let changed = false;
+
+	const cleaned = modStorage.deviousPadlock.synced
+		.map((entry) => {
+			const originalGroups = Array.isArray(entry.groupNames) ? entry.groupNames : [];
+			const filtered = originalGroups.filter((groupName) => Boolean(itemGroups[groupName]));
+			if (filtered.length !== originalGroups.length) {
+				changed = true;
+			}
+			return {
+				...entry,
+				groupNames: filtered
+			};
+		})
+		.filter((entry) => entry.groupNames.length > 0);
+
+	if (cleaned.length !== modStorage.deviousPadlock.synced.length) {
+		changed = true;
+	}
+
+	modStorage.deviousPadlock.synced = cleaned;
+	return changed;
+}
+
 export function isDeviousLock(item: Item | null | undefined, target?: Character | null): boolean {
 	if (item?.Property?.IsDeviousLock === true) return true;
 	if (!item || !target) return false;
@@ -118,6 +259,9 @@ function syncRemoteDeviousLockFlags(target: Character | null | undefined): void 
 		if (isBaseLock && savedEntry && savedEntry.item?.name === item.Asset?.Name) {
 			item.Property ??= {};
 			item.Property.IsDeviousLock = true;
+			if (savedEntry.lockTag === HONEST_LOCK_MARKER) {
+				(item.Property as Record<string, unknown>).HonestLock = HONEST_LOCK_MARKER;
+			}
 		}
 	}
 }
@@ -166,6 +310,7 @@ function tryRegisterPendingRemotePadlock(groupName: AssetGroupItemName): boolean
 	) {
 		currentItem.Property ??= {};
 		currentItem.Property.IsDeviousLock = true;
+		(currentItem.Property as Record<string, unknown>).HonestLock = HONEST_LOCK_MARKER;
 		pendingRemoteDeviousPadlocks.delete(groupName);
 		registerDeviousPadlockInModStorage(groupName, pending.ownerId);
 		syncStorage();
@@ -178,7 +323,7 @@ function normalizePropsForCompare(props: ItemProperties | ItemPropertiesMinimize
 	if (!CommonIsObject(props)) return {};
 	const result: Record<string, unknown> = {};
 	for (const key of Object.keys(props)) {
-		const value = (props as any)[key];
+		const value = (props as Record<string, unknown>)[key];
 		if (value !== undefined) {
 			// Sort & deduplicate Effect arrays so harmless reordering by BCX/BC+ never triggers a restore loop
 			if (key === "Effect" && Array.isArray(value)) {
@@ -279,7 +424,6 @@ function registerPadlockAssetWithCompatibility(group: AssetGroup, groupDefinitio
 	throw new Error("Unable to register DeviousPadlock asset");
 }
 
-
 function createDeviousPadlock(): void {
 	const itemMiscGroupDefinition = getAssetGroupDefinition("ItemMisc");
 	const itemMiscGroup = AssetGroupGet("Female3DCG", "ItemMisc");
@@ -305,17 +449,25 @@ function getSavedItemData(item: Item): SavedItem {
 export function registerDeviousPadlockInModStorage(group: AssetGroupItemName, ownerId: number): void {
 	const currentItem = InventoryGet(Player, group);
 	if (!currentItem) return;
+
+	// Clear any stale synced configuration on this slot so a brand-new lock never inherits old settings
+	unsyncItemGroups([group], false);
+
+	currentItem.Property ??= {};
+	currentItem.Property.IsDeviousLock = true;
+	(currentItem.Property as Record<string, unknown>).HonestLock = HONEST_LOCK_MARKER;
+
 	const lockDef: DeviousPadlockSettings = {
 		item: getSavedItemData(currentItem),
 		owner: ownerId,
+		lockTag: HONEST_LOCK_MARKER,
 	};
 	const lockedBy = currentItem?.Property?.LockedBy;
 	if (lockedBy && lockedBy !== BasePadlock.EXCLUSIVE && Object.values(BasePadlock).includes(lockedBy as BasePadlock)) {
 		lockDef.baseLock = lockedBy as BasePadlock;
 		lockDef.minimumRole = basePadlockMinimumRole(lockDef.baseLock);
 	}
-	currentItem.Property ??= {};
-	currentItem.Property.IsDeviousLock = true;
+
 	modStorage.deviousPadlock.itemGroups ??= {};
 	modStorage.deviousPadlock.itemGroups[group] = lockDef;
 }
@@ -325,22 +477,16 @@ function toPartialCraft(
 ): CraftingPartialItem | undefined {
 	if (!craft || typeof craft !== "object") return undefined;
 
-
 	const partial = CommonPick(craft, [...CRAFTING_PARTIAL_KEYS]) as CraftingPartialItem;
-
-
 	delete (partial as { Partial?: boolean }).Partial;
-
 
 	partial.Name ??= "";
 	partial.Description ??= "";
 	partial.Effects ??= {};
 	partial.Private ??= false;
 
-
 	return partial;
 }
-
 
 function craftsEqual(
 	a: CraftingItem | CraftingPartialItem | null | undefined,
@@ -367,7 +513,8 @@ export async function inspectDeviousPadlock(): Promise<void> {
 				item.Property?.LockMemberNumber === Player.MemberNumber
 			) {
 				messagesManager.sendPacket("putDeviousPadlock", {
-					groupName
+					groupName,
+					targetMemberNumber: target.MemberNumber
 				}, target.MemberNumber);
 			}
 			settings = await waitForPadlockSettings(target, groupName, 1500);
@@ -377,7 +524,7 @@ export async function inspectDeviousPadlock(): Promise<void> {
 			logger.warn(`DeviousPadlock settings missing for ${target.MemberNumber} on ${groupName}`);
 			const text = document.createElement("p");
 			text.style.margin = "0";
-			text.textContent = "DOGS: Schloss-Daten konnten nicht geladen werden. Stelle sicher, dass beide Personen die reparierte DOGS-Version nutzen und Devious Padlocks aktiviert sind.";
+			text.textContent = "DOGS: Could not load padlock data. Please make sure both players are using the updated DOGS version and have Devious Padlocks enabled.";
 			messagesManager.sendLocal(text);
 			DialogLeave();
 			return;
@@ -472,10 +619,14 @@ function ensureValidatedDeviousLock(
 	owner: number,
 	requestedBaseLock?: BasePadlock
 ): BasePadlock {
+	const preserveHonestMarker = modStorage.deviousPadlock.itemGroups?.[groupName]?.lockTag === HONEST_LOCK_MARKER;
 	let safeBaseLock = resolveSafeBaseLock(Player, owner, requestedBaseLock);
 	const effectiveLockMemberNumber = getEffectiveLockMemberNumber(Player, owner, safeBaseLock);
 	item.Property ??= {};
 	item.Property.IsDeviousLock = true;
+	if (preserveHonestMarker) {
+		(item.Property as Record<string, unknown>).HonestLock = HONEST_LOCK_MARKER;
+	}
 	item.Property.LockedBy = safeBaseLock;
 	item.Property.LockMemberNumber = effectiveLockMemberNumber;
 	item.Property.Effect ??= [];
@@ -494,6 +645,9 @@ function ensureValidatedDeviousLock(
 		}
 		unsyncItemGroups([groupName], false);
 		item.Property.IsDeviousLock = true;
+		if (preserveHonestMarker) {
+			(item.Property as Record<string, unknown>).HonestLock = HONEST_LOCK_MARKER;
+		}
 		item.Property.LockedBy = safeBaseLock;
 		item.Property.LockMemberNumber = owner;
 		item.Property.Effect ??= [];
@@ -504,6 +658,9 @@ function ensureValidatedDeviousLock(
 		ValidationSanitizeLock(Player, item);
 	} else {
 		item.Property.IsDeviousLock = true;
+		if (preserveHonestMarker) {
+			(item.Property as Record<string, unknown>).HonestLock = HONEST_LOCK_MARKER;
+		}
 	}
 
 	return safeBaseLock;
@@ -625,25 +782,29 @@ export function canSetKeyHolderMinimumRole(target1: Character, target2: Characte
 export function getPadlockSettings(target: Character, groupName: AssetGroupItemName): DeviousPadlockSettings | null {
 	if (target.IsPlayer()) {
 		modStorage.deviousPadlock.itemGroups ??= {};
-		if (!modStorage.deviousPadlock.itemGroups[groupName]) return null;
+		const entry = modStorage.deviousPadlock.itemGroups[groupName];
+		if (!entry) return null;
 		if (isItemGroupSynced(target, groupName)) {
 			return {
 				...getSyncConfigOfItemGroup(target, groupName),
-				item: modStorage.deviousPadlock.itemGroups[groupName].item,
-				owner: modStorage.deviousPadlock.itemGroups[groupName].owner
-			}
+				item: entry.item,
+				owner: entry.owner,
+				lockTag: entry.lockTag
+			};
 		}
-		return modStorage.deviousPadlock.itemGroups[groupName];
+		return entry;
 	}
-	if (!target.DOGS?.deviousPadlock?.itemGroups?.[groupName]) return null;
+	const remoteEntry = target.DOGS?.deviousPadlock?.itemGroups?.[groupName];
+	if (!remoteEntry) return null;
 	if (isItemGroupSynced(target, groupName)) {
 		return {
 			...getSyncConfigOfItemGroup(target, groupName),
-			item: target.DOGS.deviousPadlock.itemGroups[groupName].item,
-			owner: target.DOGS.deviousPadlock.itemGroups[groupName].owner
-		}
+			item: remoteEntry.item,
+			owner: remoteEntry.owner,
+			lockTag: remoteEntry.lockTag
+		};
 	}
-	return target.DOGS.deviousPadlock.itemGroups[groupName];
+	return remoteEntry;
 }
 
 export function getPadlocksAmount(target: Character) {
@@ -659,13 +820,14 @@ export async function validatePadlockSettingsUpdate(from: Character, settings: D
 } | {
 	valid: false
 }> {
-	if (!modStorage.deviousPadlock?.itemGroups?.[padlockGroupName]) return { valid: false };
-	if (typeof modStorage.deviousPadlock.itemGroups[padlockGroupName].combination?.hash === "string" && typeof settings.combinationToUnlock === "string") {
+	const currentPadlockSettings = getPadlockSettings(Player, padlockGroupName);
+	if (!modStorage.deviousPadlock?.itemGroups?.[padlockGroupName] || !currentPadlockSettings) return { valid: false };
+	if (typeof currentPadlockSettings.combination?.hash === "string" && typeof settings.combinationToUnlock === "string") {
 		if (
 			!hasKeyToPadlock(padlockGroupName, from, Player) &&
 			(
 				await hashCombination(settings.combinationToUnlock) !==
-				modStorage.deviousPadlock.itemGroups[padlockGroupName].combination?.hash
+				currentPadlockSettings.combination.hash
 			)
 		) return { valid: false };
 	} else {
@@ -673,15 +835,17 @@ export async function validatePadlockSettingsUpdate(from: Character, settings: D
 	}
 	const data: DeviousPadlockUpdateData = {};
 	if (settings.combinationToLock !== undefined) {
+		const trimmedVal = settings.combinationToLock.value.trim();
 		if (
+			trimmedVal === "" ||
 			(
 				settings.combinationToLock.type === "PIN-Code" &&
 				settings.combinationToLock.value.length === 6 &&
-				Number.isInteger(parseInt(settings.combinationToLock.value))
+				/^\d{6}$/.test(settings.combinationToLock.value)
 			) ||
 			(
 				settings.combinationToLock.type === "password" &&
-				settings.combinationToLock.value.trim() !== "" &&
+				trimmedVal !== "" &&
 				settings.combinationToLock.value.length <= 25
 			)
 		) {
@@ -692,7 +856,7 @@ export async function validatePadlockSettingsUpdate(from: Character, settings: D
 		data.minimumRole = settings.minimumRole;
 	}
 	if (settings.memberNumbers !== undefined) {
-		data.memberNumbers = settings.memberNumbers;
+		data.memberNumbers = sanitizeMemberNumbers(settings.memberNumbers);
 	}
 	if (settings.unlockTime !== undefined) {
 		data.unlockTime = settings.unlockTime.trim();
@@ -717,15 +881,35 @@ export async function validatePadlockSettingsUpdate(from: Character, settings: D
 	if (settings.preventCheatCommands !== undefined) {
 		data.preventCheatCommands = settings.preventCheatCommands;
 	}
-	const currentPadlockSettings = getPadlockSettings(Player, padlockGroupName);
-	const baseLock = data.baseLock ?? currentPadlockSettings?.baseLock ?? BasePadlock.EXCLUSIVE;
+	const baseLock = data.baseLock ?? currentPadlockSettings.baseLock ?? BasePadlock.EXCLUSIVE;
 	if (data.baseLock !== undefined || data.minimumRole !== undefined) {
-		data.minimumRole = basePadlockMinimumRole(baseLock, data.minimumRole ?? currentPadlockSettings?.minimumRole);
+		data.minimumRole = basePadlockMinimumRole(baseLock, data.minimumRole ?? currentPadlockSettings.minimumRole);
 	}
 	if (baseLock !== BasePadlock.EXCLUSIVE && (data.baseLock !== undefined || settings.memberNumbers !== undefined)) {
 		data.memberNumbers = [];
 	}
 	return { valid: true, data };
+}
+
+async function buildValidatedSyncConfig(
+	validated: DeviousPadlockUpdateData
+): Promise<Omit<DeviousPadlockSettings, "item" | "owner" | "lockTag">> {
+	const syncConfig: Omit<DeviousPadlockSettings, "item" | "owner" | "lockTag"> = {};
+	if (validated.baseLock !== undefined) syncConfig.baseLock = validated.baseLock;
+	if (validated.minimumRole !== undefined) syncConfig.minimumRole = validated.minimumRole;
+	if (validated.memberNumbers !== undefined) syncConfig.memberNumbers = sanitizeMemberNumbers(validated.memberNumbers);
+	if (validated.note !== undefined) syncConfig.note = validated.note;
+	if (validated.preventCheatCommands !== undefined) syncConfig.preventCheatCommands = validated.preventCheatCommands;
+	if (validated.unlockTime !== undefined && validated.unlockTime !== "") {
+		syncConfig.unlockTime = validated.unlockTime;
+	}
+	if (validated.combinationToLock !== undefined && validated.combinationToLock.value.trim() !== "") {
+		syncConfig.combination = {
+			type: validated.combinationToLock.type,
+			hash: await hashCombination(validated.combinationToLock.value)
+		};
+	}
+	return syncConfig;
 }
 
 export async function changePadlockSettings(
@@ -738,7 +922,7 @@ export async function changePadlockSettings(
 		else modStorage.deviousPadlock.itemGroups[groupName].unlockTime = config.unlockTime;
 	}
 	if (config.combinationToLock !== undefined) {
-		if (config?.combinationToLock?.value.trim() === "") {
+		if (config.combinationToLock.value.trim() === "") {
 			delete modStorage.deviousPadlock.itemGroups[groupName].combination;
 		} else {
 			modStorage.deviousPadlock.itemGroups[groupName].combination = {
@@ -773,8 +957,12 @@ export async function changePadlockSettings(
 	if (config.preventCheatCommands !== undefined) {
 		modStorage.deviousPadlock.itemGroups[groupName].preventCheatCommands = config.preventCheatCommands;
 	}
-	if (config.memberNumbers !== undefined) modStorage.deviousPadlock.itemGroups[groupName].memberNumbers = config.memberNumbers;
-	if (config.minimumRole !== undefined) modStorage.deviousPadlock.itemGroups[groupName].minimumRole = config.minimumRole;
+	if (config.memberNumbers !== undefined) {
+		modStorage.deviousPadlock.itemGroups[groupName].memberNumbers = sanitizeMemberNumbers(config.memberNumbers);
+	}
+	if (config.minimumRole !== undefined) {
+		modStorage.deviousPadlock.itemGroups[groupName].minimumRole = config.minimumRole;
+	}
 	unsyncItemGroups([groupName], false);
 	syncStorage();
 }
@@ -798,7 +986,7 @@ function checkDeviousPadlocks(sourceCharacter: Character, forceRestore = false):
 		let sync = false;
 
 		if (modStorage.deviousPadlock.itemGroups) {
-			let padlocksChangedItemNames: string[] = [];
+			const padlocksChangedItemNames: string[] = [];
 
 			for (const group in modStorage.deviousPadlock.itemGroups ?? {}) {
 				const groupName = group as AssetGroupItemName;
@@ -822,6 +1010,9 @@ function checkDeviousPadlocks(sourceCharacter: Character, forceRestore = false):
 					if (currentItem.Property.IsDeviousLock !== true) {
 						currentItem.Property.IsDeviousLock = true;
 					}
+					if (padlockSettings.lockTag === HONEST_LOCK_MARKER) {
+						(currentItem.Property as Record<string, unknown>).HonestLock = HONEST_LOCK_MARKER;
+					}
 				}
 
 				const propertyMinimized = currentItem !== null ? ItemPropertiesCompress(currentItem) : {};
@@ -831,7 +1022,7 @@ function checkDeviousPadlocks(sourceCharacter: Character, forceRestore = false):
 					if (!CommonIsObject(properties)) return properties;
 					const validProperties: ItemPropertiesMinimized = {};
 					DEVIOUS_PADLOCK_ITEM_PROPERTIES_TO_COMPARE.forEach((p) => {
-						if (Object.hasOwn(properties, p)) (validProperties as Record<any, any>)[p] = properties[p];
+						if (Object.hasOwn(properties, p)) (validProperties as Record<string, unknown>)[p] = properties[p];
 					});
 					return validProperties;
 				};
@@ -977,32 +1168,44 @@ function checkDeviousPadlocks(sourceCharacter: Character, forceRestore = false):
 			}
 		}
 
-		Player.Appearance.forEach((item) => {
-			if (
-				isDeviousLock(item) &&
-				Object.values(BasePadlock).includes(item.Property?.LockedBy as BasePadlock)
-			) {
-				const groupName = item.Asset.Group.Name as AssetGroupItemName;
+		// Never auto-register unregistered locks during room sync / boot (forceRestore),
+		// so stale or foreign lock flags can never silently spawn new locks under Player's ID.
+		if (!forceRestore) {
+			Player.Appearance.forEach((item) => {
 				if (
-					!modStorage.deviousPadlock.itemGroups ||
-					!modStorage.deviousPadlock.itemGroups[groupName]
+					isDeviousLock(item) &&
+					Object.values(BasePadlock).includes(item.Property?.LockedBy as BasePadlock)
 				) {
+					const groupName = item.Asset.Group.Name as AssetGroupItemName;
 					if (
-						!sourceCharacter ||
-						typeof sourceCharacter.MemberNumber !== "number" ||
-						!canPutDeviousPadlock(groupName, sourceCharacter, Player) ||
-						deviousPadlockTriggerCooldown.state
+						!modStorage.deviousPadlock.itemGroups ||
+						!modStorage.deviousPadlock.itemGroups[groupName]
 					) {
-						delete item.Property.IsDeviousLock;
-						InventoryUnlock(Player, groupName);
-						appearanceChanged = true;
-					} else {
-						registerDeviousPadlockInModStorage(groupName, sourceCharacter.MemberNumber);
-						sync = true;
+						const lockMemberNumber = Number(item.Property?.LockMemberNumber);
+						const sourceMatchesLock =
+							typeof sourceCharacter?.MemberNumber === "number" &&
+							(sourceCharacter.IsPlayer() || !Number.isInteger(lockMemberNumber) || lockMemberNumber === sourceCharacter.MemberNumber);
+
+						if (
+							!sourceCharacter ||
+							typeof sourceCharacter.MemberNumber !== "number" ||
+							!sourceMatchesLock ||
+							!canPutDeviousPadlock(groupName, sourceCharacter, Player) ||
+							deviousPadlockTriggerCooldown.state
+						) {
+							delete item.Property.IsDeviousLock;
+							delete (item.Property as Record<string, unknown>).HonestLock;
+							InventoryUnlock(Player, groupName);
+							appearanceChanged = true;
+						} else {
+							const ownerId = Number.isInteger(lockMemberNumber) ? lockMemberNumber : sourceCharacter.MemberNumber;
+							registerDeviousPadlockInModStorage(groupName, ownerId);
+							sync = true;
+						}
 					}
 				}
-			}
-		});
+			});
+		}
 
 		if (sync) {
 			syncStorage();
@@ -1062,6 +1265,9 @@ function applyEffectiveBaseLockToPadlock(groupName: AssetGroupItemName): boolean
 	if (!isDeviousLock(item) && !isLegacyPadlockState) return false;
 	item.Property ??= {};
 	item.Property.IsDeviousLock = true;
+	if (padlockSettings.lockTag === HONEST_LOCK_MARKER) {
+		(item.Property as Record<string, unknown>).HonestLock = HONEST_LOCK_MARKER;
+	}
 	const previousLockedBy = item.Property.LockedBy;
 	const previousLockMemberNumber = item.Property.LockMemberNumber;
 	const baseLock = resolveSafeBaseLock(Player, padlockSettings.owner, padlockSettings.baseLock);
@@ -1081,17 +1287,22 @@ function applyEffectiveBaseLockToPadlock(groupName: AssetGroupItemName): boolean
 	return changed;
 }
 
+export function syncPadlockConfigurationWithItemGroups(
+	groupNames: AssetGroupItemName[],
+	config: Omit<DeviousPadlockSettings, "item" | "owner" | "lockTag">,
+	push = true
+) {
+	const uniqueGroupNames = [...new Set(groupNames)].filter((g) => Boolean(modStorage.deviousPadlock?.itemGroups?.[g]));
+	if (uniqueGroupNames.length === 0) return;
 
-export function syncPadlockConfigurationWithItemGroups(groupNames: AssetGroupItemName[], config: Omit<DeviousPadlockSettings, "item" | "owner">, push = true) {
-	const uniqueGroupNames = [...new Set(groupNames)];
 	unsyncItemGroups(uniqueGroupNames, false);
 	modStorage.deviousPadlock.synced ??= [];
-	const sameConfig = modStorage.deviousPadlock.synced.find(({ groupNames, ...rest }) => isEqual(rest, config));
+	const sameConfig = modStorage.deviousPadlock.synced.find(({ groupNames: existingGroups, ...rest }) => isEqual(rest, config));
 	if (sameConfig) {
 		sameConfig.groupNames = [...new Set([...sameConfig.groupNames, ...uniqueGroupNames])];
 	} else {
 		modStorage.deviousPadlock.synced.push({
-			...config,
+			...cloneDeep(config),
 			groupNames: uniqueGroupNames
 		});
 	}
@@ -1126,7 +1337,7 @@ export function isItemGroupSynced(target: Character, groupName: AssetGroupItemNa
 	return target.DOGS.deviousPadlock.synced.some((config) => config.groupNames?.includes(groupName));
 }
 
-export function getSyncConfigOfItemGroup(target: Character, groupName: AssetGroupItemName): Omit<DeviousPadlockSettings, "item" | "owner"> | null {
+export function getSyncConfigOfItemGroup(target: Character, groupName: AssetGroupItemName): Omit<DeviousPadlockSettings, "item" | "owner" | "lockTag"> | null {
 	if (target.IsPlayer()) {
 		if (!modStorage.deviousPadlock.synced) return null;
 		const config = modStorage.deviousPadlock.synced.find((c) => c.groupNames.includes(groupName));
@@ -1144,7 +1355,7 @@ export function getSyncConfigOfItemGroup(target: Character, groupName: AssetGrou
 export function isItemGroupSyncedWithConfig(
 	target: Character,
 	groupName: AssetGroupItemName,
-	config: Omit<DeviousPadlockSettings, "item" | "owner">
+	config: Omit<DeviousPadlockSettings, "item" | "owner" | "lockTag">
 ): boolean {
 	if (target.IsPlayer()) {
 		if (!modStorage.deviousPadlock.synced) return false;
@@ -1171,8 +1382,9 @@ export async function loadDeviousPadlock(): Promise<void> {
 
 	createDeviousPadlock();
 	hasLoadedDeviousPadlock = true;
-	let needsSync = false;
+	let needsSync = pruneOrphanedSyncEntries();
 	let shouldPushChatRoomUpdate = false;
+
 	Object.keys(modStorage.deviousPadlock.itemGroups ?? {}).forEach((g) => {
 		const groupName = g as AssetGroupItemName;
 		const itemGroup = modStorage.deviousPadlock.itemGroups![groupName]!;
@@ -1220,6 +1432,9 @@ export async function loadDeviousPadlock(): Promise<void> {
 			shouldPushChatRoomUpdate = true;
 		}
 	});
+	if (pruneOrphanedSyncEntries()) {
+		needsSync = true;
+	}
 	if (shouldPushChatRoomUpdate && ServerPlayerIsInChatRoom()) {
 		ChatRoomCharacterUpdate(Player);
 	}
@@ -1263,7 +1478,14 @@ export async function loadDeviousPadlock(): Promise<void> {
 	});
 
 	messagesManager.onPacket("putDeviousPadlock", (data, sender) => {
-		const groupName = (data as { groupName?: string } | undefined)?.groupName as AssetGroupItemName | undefined;
+		const payload = data as { groupName?: string; targetMemberNumber?: number } | undefined;
+		const groupName = payload?.groupName as AssetGroupItemName | undefined;
+		if (
+			typeof payload?.targetMemberNumber === "number" &&
+			payload.targetMemberNumber !== Player.MemberNumber
+		) {
+			return;
+		}
 		if (!groupName || !sender || typeof sender.MemberNumber !== "number") return;
 		const group = AssetGroupGet("Female3DCG", groupName);
 		if (!group || !group.IsItem()) return;
@@ -1283,43 +1505,85 @@ export async function loadDeviousPadlock(): Promise<void> {
 	});
 
 	messagesManager.onPacket("changePadlockSettings", UpdatePadlockMessageDto, async (data: UpdatePadlockMessageDto, sender) => {
+		// Reject packets targeted at a different player in the room
+		if (
+			typeof data.targetMemberNumber === "number" &&
+			data.targetMemberNumber !== Player.MemberNumber
+		) {
+			return;
+		}
 		const result = await validatePadlockSettingsUpdate(sender, data.config, data.groupName);
 		if (!result.valid) {
 			logger.warn("Ignored invalid padlock update packet:", data);
 			return;
 		}
-		changePadlockSettings(data.groupName, result.data);
-		const itemName = smartGetItemName(InventoryGet(Player, data.groupName)!);
-		messagesManager.sendAction(
-			`${getNickname(sender)} changed devious padlock's configurations on ${getNickname(Player)}'s ${itemName}`
-		);
+		await changePadlockSettings(data.groupName, result.data);
+		const updatedItem = InventoryGet(Player, data.groupName);
+		if (updatedItem) {
+			const itemName = smartGetItemName(updatedItem);
+			messagesManager.sendAction(
+				`${getNickname(sender)} changed devious padlock's configurations on ${getNickname(Player)}'s ${itemName}`
+			);
+		}
 	});
 
 	messagesManager.onPacket(
 		"syncPadlockConfigurations",
 		SyncPadlockMessageDto,
 		async (data: SyncPadlockMessageDto, sender) => {
-			const validGroups: AssetGroupItemName[] = [];
+			// STRICT TARGET CHECK: Older DOGS versions broadcast sync packets to the entire room without a target.
+			// Only accept sync packets explicitly addressed to Player.MemberNumber so locks can never leak across players.
+			if (data.targetMemberNumber !== Player.MemberNumber) {
+				logger.warn("Ignored syncPadlockConfigurations packet not explicitly addressed to this player:", data);
+				return;
+			}
+
+			const groupedByConfig: Array<{
+				config: Omit<DeviousPadlockSettings, "item" | "owner" | "lockTag">;
+				groups: AssetGroupItemName[];
+			}> = [];
+
 			for (const groupName of data.groupNames) {
 				const result = await validatePadlockSettingsUpdate(sender, data.settings, groupName);
-				if (result.valid) validGroups.push(groupName);
+				if (!result.valid) continue;
+				const validatedSyncConfig = await buildValidatedSyncConfig(result.data);
+				const existingBucket = groupedByConfig.find((bucket) => isEqual(bucket.config, validatedSyncConfig));
+				if (existingBucket) {
+					existingBucket.groups.push(groupName);
+				} else {
+					groupedByConfig.push({
+						config: validatedSyncConfig,
+						groups: [groupName]
+					});
+				}
 			}
-			if (validGroups.length > 0) {
-				syncPadlockConfigurationWithItemGroups(validGroups, data.settings);
+
+			for (const bucket of groupedByConfig) {
+				syncPadlockConfigurationWithItemGroups(bucket.groups, bucket.config, false);
+			}
+			if (groupedByConfig.length > 0) {
+				syncStorage();
 			}
 		}
 	);
 
 	messagesManager.onPacket("removePadlock", RemovePadlockMessageDto, async (data: RemovePadlockMessageDto, sender) => {
+		if (
+			typeof data.targetMemberNumber === "number" &&
+			data.targetMemberNumber !== Player.MemberNumber
+		) {
+			return;
+		}
 		const itemGroups = (modStorage.deviousPadlock.itemGroups ??= {});
 		const groupName = data.groupName;
 		const item = InventoryGet(Player, groupName);
 		if (!item) return;
 
-		if (!!itemGroups[groupName]) {
+		const currentSettings = getPadlockSettings(Player, groupName);
+		if (itemGroups[groupName] && currentSettings?.combination?.hash) {
 			if (
 				await hashCombination(data.combination) ===
-				itemGroups[groupName].combination?.hash
+				currentSettings.combination.hash
 			) {
 				const itemName = smartGetItemName(item);
 				delete modStorage.deviousPadlock.itemGroups[data.groupName];
@@ -1349,15 +1613,11 @@ export async function loadDeviousPadlock(): Promise<void> {
 
 	hookFunction("DialogCanUnlock", HookPriority.ADD_BEHAVIOR, (args, next) => {
 		const [target, item] = args;
-		const itemGroupName = item.Asset?.Group?.Name as AssetGroupItemName;
-		if (isDeviousLock(item, target) && (target.IsPlayer() || target.DOGS)) {
-			if (
-				target.IsPlayer() &&
-				!modStorage.deviousPadlock.itemGroups?.[itemGroupName]
-			) {
-				registerDeviousPadlockInModStorage(itemGroupName, Number(item.Property.LockMemberNumber ?? Player.MemberNumber));
-			}
-			return hasKeyToPadlock(item.Asset.Group.Name as AssetGroupItemName, Player, target);
+		const itemGroupName = item.Asset?.Group?.Name as AssetGroupItemName | undefined;
+		if (itemGroupName && isDeviousLock(item, target) && (target.IsPlayer() || target.DOGS)) {
+			const settings = getPadlockSettings(target, itemGroupName);
+			if (!settings) return next(args);
+			return hasKeyToPadlock(itemGroupName, Player, target);
 		}
 		return next(args);
 	});
@@ -1366,7 +1626,10 @@ export async function loadDeviousPadlock(): Promise<void> {
 		const [target, itemOrGroupName] = args;
 		const item = typeof itemOrGroupName === "string" ? InventoryGet(target, itemOrGroupName) : itemOrGroupName;
 		if (isDeviousLock(item, target)) {
-			delete item.Property.IsDeviousLock;
+			if (item?.Property) {
+				delete item.Property.IsDeviousLock;
+				delete (item.Property as Record<string, unknown>).HonestLock;
+			}
 			if (target?.IsPlayer() && item?.Asset?.Group?.Name) {
 				const groupName = item.Asset.Group.Name as AssetGroupItemName;
 				if (
@@ -1391,17 +1654,27 @@ export async function loadDeviousPadlock(): Promise<void> {
 			if (targetItemBefore) {
 				targetItemBefore.Property ??= {};
 				targetItemBefore.Property.IsDeviousLock = true;
+				(targetItemBefore.Property as Record<string, unknown>).HonestLock = HONEST_LOCK_MARKER;
 			}
 			const ret = next(args);
 			const targetItemAfter = typeof Item === "string" ? InventoryGet(C, Item) : Item;
 			if (targetItemAfter) {
 				targetItemAfter.Property ??= {};
 				targetItemAfter.Property.IsDeviousLock = true;
+				(targetItemAfter.Property as Record<string, unknown>).HonestLock = HONEST_LOCK_MARKER;
 				const groupName = targetItemAfter.Asset?.Group?.Name as AssetGroupItemName | undefined;
-				if (C && !C.IsPlayer() && groupName && C.DOGS) {
-					messagesManager.sendPacket("putDeviousPadlock", {
-						groupName
-					}, C.MemberNumber);
+				if (C && groupName) {
+					if (C.IsPlayer()) {
+						const parsedOwner = Number(MemberNumber ?? Player.MemberNumber);
+						const ownerId = Number.isInteger(parsedOwner) ? parsedOwner : Player.MemberNumber;
+						registerDeviousPadlockInModStorage(groupName, ownerId);
+						syncStorage();
+					} else if (C.DOGS) {
+						messagesManager.sendPacket("putDeviousPadlock", {
+							groupName,
+							targetMemberNumber: C.MemberNumber
+						}, C.MemberNumber);
+					}
 				}
 			}
 			return ret;
@@ -1420,6 +1693,9 @@ export async function loadDeviousPadlock(): Promise<void> {
 			(typeof item?.Property?.LockMessage === "string" && item.Property.LockMessage.startsWith("\u200b"))
 		) {
 			(result as Record<string, unknown>).IsDeviousLock = true;
+		}
+		if ((item?.Property as Record<string, unknown> | undefined)?.HonestLock === HONEST_LOCK_MARKER) {
+			(result as Record<string, unknown>).HonestLock = HONEST_LOCK_MARKER;
 		}
 
 		return result;
@@ -1447,6 +1723,13 @@ export async function loadDeviousPadlock(): Promise<void> {
 		if (fromPayload || fromItem || fromMarker) {
 			item.Property.IsDeviousLock = true;
 		}
+
+		const honestFromPayload = properties != null && (properties as Record<string, unknown>).HonestLock === HONEST_LOCK_MARKER;
+		const honestFromItem = (item.Property as Record<string, unknown>).HonestLock === HONEST_LOCK_MARKER;
+		if (honestFromPayload || honestFromItem) {
+			(item.Property as Record<string, unknown>).HonestLock = HONEST_LOCK_MARKER;
+		}
+
 		return result;
 	});
 
@@ -1480,7 +1763,7 @@ export async function loadDeviousPadlock(): Promise<void> {
 	hookFunction("ChatRoomCharacterItemUpdate", HookPriority.OBSERVE, (args, next) => {
 		if (remoteControlIsInteracting) return next(args);
 		const ret = next(args);
-		const [target, group] = args;
+		const [target] = args;
 		onAppearanceChange(Player, target);
 		return ret;
 	});
@@ -1516,7 +1799,7 @@ export async function loadDeviousPadlock(): Promise<void> {
 	});
 
 	hookFunction("DialogInventoryAdd", HookPriority.ADD_BEHAVIOR, (args, next) => {
-		const [C, item, isWorn, sortOrder] = args;
+		const [C, item] = args;
 		const asset = item.Asset;
 
 		if (
@@ -1530,7 +1813,7 @@ export async function loadDeviousPadlock(): Promise<void> {
 	interface DeviousInventoryIcon {
 		name: string;
 		iconSrc: string;
-		tooltipText: String;
+		tooltipText: string;
 	}
 
 	hookFunction("DialogGetLockIcon", HookPriority.ADD_BEHAVIOR, (args, next) => {
@@ -1543,7 +1826,7 @@ export async function loadDeviousPadlock(): Promise<void> {
 				const icon: DeviousInventoryIcon = {
 					name: deviousPadlock.Name,
 					iconSrc: deviousPadlockImage,
-					tooltipText: `Locked with Devious Padlock from DOGS mod`
+					tooltipText: "Locked with Devious Padlock from DOGS mod"
 				};
 				return [icon] as unknown as InventoryIcon[];
 			}
@@ -1552,7 +1835,7 @@ export async function loadDeviousPadlock(): Promise<void> {
 	});
 
 	hookFunction("InventoryIsPermissionBlocked", HookPriority.ADD_BEHAVIOR, (args, next) => {
-		const [C, AssetName, AssetGroup, AssetType] = args;
+		const [C, AssetName, AssetGroup] = args;
 		if (AssetName === deviousPadlock.Name) return !canPutDeviousPadlock(AssetGroup as AssetGroupItemName, Player, C);
 		return next(args);
 	});
@@ -1577,7 +1860,7 @@ export async function loadDeviousPadlock(): Promise<void> {
 	});
 
 	hookFunction("DialogExtendItem", HookPriority.ADD_BEHAVIOR, (args, next) => {
-		const [item, sourceItem] = args;
+		const [, sourceItem] = args;
 		const target = CurrentCharacter;
 		if (isDeviousLock(sourceItem, target) && (!target || target.IsPlayer() || target.DOGS)) {
 			inspectDeviousPadlock();
@@ -1604,9 +1887,7 @@ export async function loadDeviousPadlock(): Promise<void> {
 		KNOWN_CHEAT_COMMANDS.forEach((c) => {
 			if (command?.startsWith(c)) {
 				messagesManager.sendAction(
-					`${getNickname(
-						Player
-					)} tried to use cheat command ${c}`
+					`${getNickname(Player)} tried to use cheat command ${c}`
 				);
 				return prevent = true;
 			}
