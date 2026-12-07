@@ -157,7 +157,7 @@ export class MainSubscreen extends BaseSubscreen {
             isRedWarning: true,
             bodyLines: [
                 "WARNING: This action will immediately unlock and remove ALL legacy Devious Padlocks currently on your character (including locks from older DOGS versions and Experimental 1.0).",
-                "New padlocks created with Experimental 1.01+ (Honest Locks) and regular Bondage Club padlocks will NOT be affected.",
+                "New padlocks created with Experimental 1.01+ and regular Bondage Club padlocks will NOT be affected.",
                 "Do you want to proceed to the final confirmation?"
             ],
             confirmText: "Continue",
