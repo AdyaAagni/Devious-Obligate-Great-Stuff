@@ -1,6 +1,23 @@
 import { BaseSubscreen } from "zois-core/ui";
 import { modStorage, DeviousPadlockProfile, syncStorage, type SavedItem } from "modules/storage";
-import { BasePadlock, basePadlockMinimumRole, canSetKeyHolderMinimumRole, canUseBasePadlock, changePadlockSettings, deviousPadlock, DeviousPadlockSettings, DeviousPadlockUpdateData, getPadlockSettings, hashCombination, hasKeyToPadlock, isDeviousLock, isItemGroupSynced, isItemGroupSyncedWithConfig, KeyHolderMinimumRole, syncPadlockConfigurationWithItemGroups, unsyncItemGroups, validatePadlockSettingsUpdate } from "src/modules/deviousPadlock";
+import {
+    BasePadlock,
+    basePadlockMinimumRole,
+    canSetKeyHolderMinimumRole,
+    canUseBasePadlock,
+    changePadlockSettings,
+    DeviousPadlockSettings,
+    DeviousPadlockUpdateData,
+    getPadlockSettings,
+    hashCombination,
+    hasKeyToPadlock,
+    isDeviousLock,
+    isItemGroupSyncedWithConfig,
+    KeyHolderMinimumRole,
+    syncPadlockConfigurationWithItemGroups,
+    unsyncItemGroups,
+    validatePadlockSettingsUpdate
+} from "src/modules/deviousPadlock";
 import { toastsManager } from "zois-core/toasts";
 import { dialogsManager } from "zois-core/dialogs";
 import { messagesManager } from "zois-core/messaging";
@@ -52,7 +69,7 @@ const minimumRolesNames = {
     [KeyHolderMinimumRole.FAMILY]: () => getText("common.minimum_roles.family"),
     [KeyHolderMinimumRole.LOVER]: () => getText("common.minimum_roles.lover"),
     [KeyHolderMinimumRole.OWNER]: () => getText("common.minimum_roles.owner")
-}
+};
 
 export class DeviousPadlockSettingsSubscreen extends BaseSubscreen {
     public get name() {
@@ -77,16 +94,57 @@ export class DeviousPadlockSettingsSubscreen extends BaseSubscreen {
     private saveButtonElement!: HTMLButtonElement;
     private zoneNamesToSync: AssetGroupItemName[] = [];
     private syncingSelectedProfile!: {
-        settings: DeviousPadlockProfile
-        padlockSettings: Omit<DeviousPadlockSettings, "item" | "owner">
+        settings?: DeviousPadlockProfile
+        padlockSettings: Omit<DeviousPadlockSettings, "item" | "owner" | "lockTag">
     };
     private syncingSelectedProfileName!: string;
     private mode: InspectPadlock["mode"] | EditSyncConfig["mode"];
     private currentSyncConfigName!: string;
     private generalKeyDownListener: ((e: KeyboardEvent) => void) | null = null;
     private syncingClickListener: ((e: MouseEvent) => void) | null = null;
+    private memberNumberInputElement: HTMLInputElement | null = null;
 
     private canEdit = () => this.itemGroupName === undefined || hasKeyToPadlock(this.itemGroupName, Player, this.target) || this.combinationToUnlock.isCorrect;
+
+    private commitPendingMemberNumbers(): void {
+        if (!this.memberNumberInputElement) return;
+        const raw = this.memberNumberInputElement.value.trim();
+        if (!raw) return;
+
+        const parts = raw.split(/[\s,;]+/).filter(Boolean);
+        const current = new Set<number>(this.padlockSettings.memberNumbers ?? []);
+        let addedAny = false;
+        for (const part of parts) {
+            if (/^\d+$/.test(part)) {
+                const num = Number.parseInt(part, 10);
+                if (Number.isInteger(num) && num >= 0) {
+                    current.add(num);
+                    addedAny = true;
+                }
+            }
+        }
+        if (addedAny) {
+            this.padlockSettings.memberNumbers = [...current];
+            this.memberNumberInputElement.value = "";
+        }
+    }
+
+    private buildCleanUpdateData(): DeviousPadlockUpdateData {
+        this.commitPendingMemberNumbers();
+        return {
+            baseLock: this.padlockSettings.baseLock,
+            minimumRole: this.padlockSettings.minimumRole,
+            memberNumbers: [...(this.padlockSettings.memberNumbers ?? [])],
+            note: this.padlockSettings.note,
+            preventCheatCommands: this.padlockSettings.preventCheatCommands,
+            unlockTime: this.padlockSettings.unlockTime,
+            combinationToUnlock: this.combinationToUnlock.value || undefined,
+            combinationToLock: this.combinationToLock.wasChanged ? {
+                type: this.combinationToLock.type,
+                value: this.combinationToLock.value
+            } : undefined
+        };
+    }
 
     private generalKeyDown(e: KeyboardEvent): void {
         if (this.pincodeCombinationInputs.length === 0) return;
@@ -108,7 +166,7 @@ export class DeviousPadlockSettingsSubscreen extends BaseSubscreen {
             const groupItem = InventoryGet(this.target, group.Name);
             if (!groupItem) continue;
             if (!group.IsItem()) continue;
-            if (!isDeviousLock(groupItem)) continue;
+            if (!isDeviousLock(groupItem, this.target)) continue;
             if (!hasKeyToPadlock(group.Name, Player, this.target)) continue;
             if (DialogClickedInZone(this.syncTabCanvasCharacter, group.Zone[0], 0.8, 1550, 160, this.syncTabCanvasCharacter.HeightRatio)) {
                 if (this.zoneNamesToSync.includes(group.Name)) this.zoneNamesToSync.splice(this.zoneNamesToSync.indexOf(group.Name), 1);
@@ -143,6 +201,227 @@ export class DeviousPadlockSettingsSubscreen extends BaseSubscreen {
 
         document.querySelectorAll("button").forEach((b) => b.textContent === getText("common.save") && b.classList.toggle("zcDisabled", !this.canEdit()));
         document.querySelectorAll("button").forEach((b) => b.textContent === getText("settings.devious_padlock_editor.remove_padlock") && b.classList.toggle("zcDisabled", !this.combinationToUnlock.isCorrect));
+    }
+
+    private renderMemberNumbersEditor(container: HTMLElement): void {
+        const isLockedDisabled = !this.canEdit() || this.padlockSettings.baseLock !== BasePadlock.EXCLUSIVE;
+
+        container.innerHTML = "";
+        container.style.display = "flex";
+        container.style.flexDirection = "column";
+        container.style.boxSizing = "border-box";
+        container.style.background = isLockedDisabled ? "#f3f4f6" : "#ffffff";
+        container.style.border = "2px solid #1f2937";
+        container.style.padding = "12px";
+        container.style.gap = "10px";
+        container.style.overflow = "hidden";
+        container.style.fontFamily = CommonGetFontName();
+
+        // Header row
+        const headerRow = document.createElement("div");
+        headerRow.style.display = "flex";
+        headerRow.style.alignItems = "center";
+        headerRow.style.justifyContent = "space-between";
+        headerRow.style.gap = "8px";
+
+        const titleEl = document.createElement("div");
+        titleEl.textContent = getText("settings.devious_padlock_editor.member_numbers");
+        titleEl.style.fontWeight = "bold";
+        titleEl.style.fontSize = "0.95em";
+        titleEl.style.color = "#111827";
+
+        const clearBtn = document.createElement("button");
+        clearBtn.type = "button";
+        clearBtn.textContent = "Clear All";
+        clearBtn.disabled = isLockedDisabled || (this.padlockSettings.memberNumbers?.length ?? 0) === 0;
+        clearBtn.style.padding = "4px 10px";
+        clearBtn.style.border = "1px solid #374151";
+        clearBtn.style.borderRadius = "4px";
+        clearBtn.style.background = clearBtn.disabled ? "#e5e7eb" : "#1f2937";
+        clearBtn.style.color = clearBtn.disabled ? "#9ca3af" : "#ffffff";
+        clearBtn.style.cursor = clearBtn.disabled ? "not-allowed" : "pointer";
+        clearBtn.style.fontSize = "0.8em";
+        clearBtn.addEventListener("click", (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (isLockedDisabled) return;
+            this.padlockSettings.memberNumbers = [];
+            this.renderMemberNumbersEditor(container);
+        });
+
+        headerRow.appendChild(titleEl);
+        headerRow.appendChild(clearBtn);
+        container.appendChild(headerRow);
+
+        // Input + Add button row
+        const inputRow = document.createElement("div");
+        inputRow.style.display = "flex";
+        inputRow.style.gap = "8px";
+        inputRow.style.alignItems = "center";
+
+        const input = document.createElement("input");
+        input.type = "text";
+        input.inputMode = "numeric";
+        input.placeholder = isLockedDisabled
+            ? "Available only for Exclusive Padlock"
+            : "Enter member number(s) and press Enter...";
+        input.disabled = isLockedDisabled;
+        input.style.flex = "1";
+        input.style.minWidth = "0";
+        input.style.padding = "8px 10px";
+        input.style.border = "1.5px solid #374151";
+        input.style.borderRadius = "4px";
+        input.style.fontSize = "0.9em";
+        input.style.background = isLockedDisabled ? "#e5e7eb" : "#ffffff";
+        input.style.color = "#111827";
+        input.style.outline = "none";
+
+        this.memberNumberInputElement = input;
+
+        const addNumbersFromInput = () => {
+            if (isLockedDisabled) return;
+            const raw = input.value.trim();
+            if (!raw) return;
+
+            const parts = raw.split(/[\s,;]+/).filter(Boolean);
+            const current = new Set<number>(this.padlockSettings.memberNumbers ?? []);
+            let invalidFound = false;
+
+            for (const part of parts) {
+                if (/^\d+$/.test(part)) {
+                    const num = Number.parseInt(part, 10);
+                    if (Number.isInteger(num) && num >= 0) {
+                        current.add(num);
+                    }
+                } else {
+                    invalidFound = true;
+                }
+            }
+
+            if (invalidFound) {
+                toastsManager.error({
+                    message: "Please enter valid numeric member numbers only.",
+                    duration: 2500
+                });
+                return;
+            }
+
+            this.padlockSettings.memberNumbers = [...current];
+            input.value = "";
+            this.renderMemberNumbersEditor(container);
+            this.memberNumberInputElement?.focus();
+        };
+
+        // Prevent Bondage Club's global keyboard listeners from swallowing keystrokes
+        const stopKeys = (e: KeyboardEvent) => {
+            e.stopPropagation();
+            if (e.type === "keydown" && e.key === "Enter") {
+                e.preventDefault();
+                addNumbersFromInput();
+            }
+        };
+        input.addEventListener("keydown", stopKeys);
+        input.addEventListener("keypress", stopKeys);
+        input.addEventListener("keyup", stopKeys);
+        input.addEventListener("input", () => {
+            // Allow digits plus spaces/commas/semicolons for quick multi-entry or pasting
+            const sanitized = input.value.replace(/[^\d\s,;]/g, "");
+            if (sanitized !== input.value) {
+                input.value = sanitized;
+            }
+        });
+
+        const addBtn = document.createElement("button");
+        addBtn.type = "button";
+        addBtn.textContent = "Add";
+        addBtn.disabled = isLockedDisabled;
+        addBtn.style.padding = "8px 16px";
+        addBtn.style.border = "1.5px solid #111827";
+        addBtn.style.borderRadius = "4px";
+        addBtn.style.background = isLockedDisabled ? "#d1d5db" : "#111827";
+        addBtn.style.color = isLockedDisabled ? "#6b7280" : "#ffffff";
+        addBtn.style.fontWeight = "bold";
+        addBtn.style.cursor = isLockedDisabled ? "not-allowed" : "pointer";
+        addBtn.style.fontSize = "0.9em";
+        addBtn.addEventListener("click", (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            addNumbersFromInput();
+        });
+
+        inputRow.appendChild(input);
+        inputRow.appendChild(addBtn);
+        container.appendChild(inputRow);
+
+        // Chips / list container
+        const listEl = document.createElement("div");
+        listEl.style.flex = "1";
+        listEl.style.overflowY = "auto";
+        listEl.style.display = "flex";
+        listEl.style.flexWrap = "wrap";
+        listEl.style.alignContent = "flex-start";
+        listEl.style.gap = "8px";
+        listEl.style.padding = "6px";
+        listEl.style.border = "1px solid #d1d5db";
+        listEl.style.borderRadius = "4px";
+        listEl.style.background = isLockedDisabled ? "#e5e7eb" : "#f9fafb";
+
+        const numbers = this.padlockSettings.memberNumbers ?? [];
+        if (numbers.length === 0) {
+            const emptyEl = document.createElement("div");
+            emptyEl.textContent = isLockedDisabled
+                ? "Disabled because Base Lock is not set to Exclusive Padlock."
+                : "No member numbers added yet.";
+            emptyEl.style.color = "#6b7280";
+            emptyEl.style.fontSize = "0.85em";
+            emptyEl.style.padding = "4px";
+            listEl.appendChild(emptyEl);
+        } else {
+            for (const memberNum of numbers) {
+                const chip = document.createElement("div");
+                chip.style.display = "inline-flex";
+                chip.style.alignItems = "center";
+                chip.style.gap = "6px";
+                chip.style.padding = "4px 10px";
+                chip.style.borderRadius = "999px";
+                chip.style.background = "#1f2937";
+                chip.style.color = "#ffffff";
+                chip.style.fontSize = "0.85em";
+
+                const roomChar = Array.isArray(ChatRoomCharacter)
+                    ? ChatRoomCharacter.find((c) => c.MemberNumber === memberNum)
+                    : undefined;
+                const label = document.createElement("span");
+                label.textContent = roomChar ? `${memberNum} (${getNickname(roomChar)})` : String(memberNum);
+                chip.appendChild(label);
+
+                if (!isLockedDisabled) {
+                    const removeBtn = document.createElement("button");
+                    removeBtn.type = "button";
+                    removeBtn.textContent = "×";
+                    removeBtn.title = `Remove ${memberNum}`;
+                    removeBtn.style.border = "none";
+                    removeBtn.style.background = "transparent";
+                    removeBtn.style.color = "#fca5a5";
+                    removeBtn.style.fontWeight = "bold";
+                    removeBtn.style.fontSize = "1.1em";
+                    removeBtn.style.lineHeight = "1";
+                    removeBtn.style.cursor = "pointer";
+                    removeBtn.style.padding = "0 2px";
+                    removeBtn.addEventListener("click", (e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        this.padlockSettings.memberNumbers = (this.padlockSettings.memberNumbers ?? []).filter((n) => n !== memberNum);
+                        this.renderMemberNumbersEditor(container);
+                    });
+                    chip.appendChild(removeBtn);
+                }
+
+                listEl.appendChild(chip);
+            }
+        }
+
+        container.appendChild(listEl);
     }
 
     constructor(args: InspectPadlock)
@@ -184,7 +463,7 @@ export class DeviousPadlockSettingsSubscreen extends BaseSubscreen {
                 break;
             }
             default: {
-                logger.error(`Unknown subscreen mode`);
+                logger.error("Unknown subscreen mode");
             }
         }
 
@@ -220,31 +499,29 @@ export class DeviousPadlockSettingsSubscreen extends BaseSubscreen {
             isDisabled: () => !this.canEdit(),
             onClick: async () => {
                 if (this.mode === "inspect-padlock") {
-                    const updateConfig: DeviousPadlockUpdateData = {
-                        ...this.padlockSettings,
-                        combinationToUnlock: this.combinationToUnlock.value ?? undefined,
-                        combinationToLock: this.combinationToLock.wasChanged ? {
-                            type: this.combinationToLock.type,
-                            value: this.combinationToLock.value
-                        } : undefined
-                    };
+                    const updateConfig = this.buildCleanUpdateData();
                     if (this.target.IsPlayer()) {
                         const result = await validatePadlockSettingsUpdate(Player, updateConfig, this.itemGroupName);
                         if (result.valid) {
                             await changePadlockSettings(this.itemGroupName, result.data);
-                            const itemName = smartGetItemName(InventoryGet(Player, this.itemGroupName)!);
-                            messagesManager.sendAction(
-                                `${getNickname(Player)} changed devious padlock's configurations on <possessive> ${itemName}`
-                            );
+                            const currentItem = InventoryGet(Player, this.itemGroupName);
+                            if (currentItem) {
+                                const itemName = smartGetItemName(currentItem);
+                                messagesManager.sendAction(
+                                    `${getNickname(Player)} changed devious padlock's configurations on <possessive> ${itemName}`
+                                );
+                            }
                         }
                     } else {
                         messagesManager.sendPacket<UpdatePadlockMessageDto>("changePadlockSettings", {
                             groupName: this.itemGroupName,
-                            config: updateConfig
+                            config: updateConfig,
+                            targetMemberNumber: this.target.MemberNumber
                         }, this.target.MemberNumber);
                     }
                 } else {
-                    const { item, owner, combination, ...rest } = this.padlockSettings;
+                    this.commitPendingMemberNumbers();
+                    const { item, owner, combination, lockTag, ...rest } = this.padlockSettings;
                     const profile: DeviousPadlockProfile = {
                         ...rest,
                         name: this.currentSyncConfigName,
@@ -343,7 +620,7 @@ export class DeviousPadlockSettingsSubscreen extends BaseSubscreen {
                                     modStorage.deviousPadlock.profiles ??= [];
                                     const configIndex = modStorage.deviousPadlock.profiles.findIndex((c) => c.name === result);
                                     if (configIndex !== -1 && (await dialogsManager.confirm({ message: getText("dialogs.confirm_profile_overwriting") })) === false) return;
-                                    const { owner, item, combination, ...rest } = cloneDeep(this.padlockSettings);
+                                    const { owner, item, combination, lockTag, ...rest } = cloneDeep(this.padlockSettings);
                                     const syncConfig: DeviousPadlockProfile = {
                                         name: result,
                                         ...rest
@@ -420,7 +697,8 @@ export class DeviousPadlockSettingsSubscreen extends BaseSubscreen {
                                     if (!confirmation) return;
                                     if (this.target.IsPlayer()) {
                                         if (this.combinationToUnlock.isCorrect) {
-                                            const itemName = smartGetItemName(InventoryGet(Player, this.itemGroupName)!);
+                                            const currentItem = InventoryGet(Player, this.itemGroupName);
+                                            const itemName = currentItem ? smartGetItemName(currentItem) : this.itemGroupName;
                                             delete modStorage.deviousPadlock.itemGroups![this.itemGroupName];
                                             unsyncItemGroups([this.itemGroupName], false);
                                             InventoryUnlock(Player, this.itemGroupName);
@@ -434,7 +712,8 @@ export class DeviousPadlockSettingsSubscreen extends BaseSubscreen {
                                     } else {
                                         messagesManager.sendPacket<RemovePadlockMessageDto>("removePadlock", {
                                             groupName: this.itemGroupName,
-                                            combination: this.combinationToUnlock.value
+                                            combination: this.combinationToUnlock.value,
+                                            targetMemberNumber: this.target.MemberNumber
                                         }, this.target.MemberNumber);
                                         this.exit();
                                     }
@@ -460,38 +739,20 @@ export class DeviousPadlockSettingsSubscreen extends BaseSubscreen {
                     run: () => {
                         this.drawPolylineArrow({
                             points: [
-                                {
-                                    x: 1500,
-                                    y: 540
-                                },
-                                {
-                                    x: 800,
-                                    y: 540
-                                }
+                                { x: 1500, y: 540 },
+                                { x: 800, y: 540 }
                             ]
                         });
                         this.drawPolylineArrow({
                             points: [
-                                {
-                                    x: 1700,
-                                    y: 500
-                                },
-                                {
-                                    x: 1700,
-                                    y: 430
-                                }
+                                { x: 1700, y: 500 },
+                                { x: 1700, y: 430 }
                             ]
                         });
                         this.drawPolylineArrow({
                             points: [
-                                {
-                                    x: 950,
-                                    y: 900,
-                                },
-                                {
-                                    x: 800,
-                                    y: 900,
-                                }
+                                { x: 950, y: 900 },
+                                { x: 800, y: 900 }
                             ]
                         });
                     },
@@ -531,8 +792,11 @@ export class DeviousPadlockSettingsSubscreen extends BaseSubscreen {
                             onInput: () => {
                                 if (
                                     this.combinationToLock.type === "PIN-Code" &&
-                                    Number.isNaN(parseInt(combination.value.slice(-1)))
-                                ) return combination.value = combination.value.slice(0, -1);
+                                    combination.value.length > 0 &&
+                                    !/^\d+$/.test(combination.value)
+                                ) {
+                                    combination.value = combination.value.replace(/\D/g, "");
+                                }
                                 this.combinationToLock.value = combination.value;
                                 this.combinationToLock.wasChanged = true;
                             }
@@ -580,7 +844,9 @@ export class DeviousPadlockSettingsSubscreen extends BaseSubscreen {
                             placeholder: getText("settings.devious_padlock_editor.time_placeholder"),
                             value: unlockTimeValue,
                             onChange: () => {
-                                this.padlockSettings.unlockTime = new Date(unlockTime.value).toISOString();
+                                this.padlockSettings.unlockTime = unlockTime.value
+                                    ? new Date(unlockTime.value).toISOString()
+                                    : "";
                             },
                             isDisabled: () => !this.canEdit()
                         });
@@ -655,7 +921,7 @@ export class DeviousPadlockSettingsSubscreen extends BaseSubscreen {
                             anchor: "bottom-right",
                             withBackground: true,
                             padding: 2
-                        })
+                        });
                     }
                 },
                 {
@@ -690,19 +956,14 @@ export class DeviousPadlockSettingsSubscreen extends BaseSubscreen {
                             }
                         });
 
-                        this.createInputList({
-                            title: getText("settings.devious_padlock_editor.member_numbers"),
+                        // Custom reliable Member Numbers editor (replaces zois-core's broken numeric input list)
+                        const memberNumbersContainer = this.createContainer({
                             x: 100,
                             y: 425,
                             width: 800,
-                            height: 500,
-                            value: this.padlockSettings.memberNumbers,
-                            numbersOnly: true,
-                            isDisabled: () => !this.canEdit() || this.padlockSettings.baseLock !== BasePadlock.EXCLUSIVE,
-                            onChange: (value) => {
-                                this.padlockSettings.memberNumbers = value.map(v => typeof v === "string" ? CommonParseInt(v) : v).filter(v => v !== null);
-                            }
+                            height: 500
                         });
+                        this.renderMemberNumbersEditor(memberNumbersContainer);
 
                         this.createText({
                             x: 1200,
@@ -724,42 +985,25 @@ export class DeviousPadlockSettingsSubscreen extends BaseSubscreen {
                             padding: 2
                         });
                     },
+                    unload: () => {
+                        this.commitPendingMemberNumbers();
+                        this.memberNumberInputElement = null;
+                    },
                     run: () => {
                         this.drawPolylineArrow({
                             points: [
-                                {
-                                    x: 1180,
-                                    y: 350
-                                },
-                                {
-                                    x: 1100,
-                                    y: 350
-                                },
-                                {
-                                    x: 1100,
-                                    y: 280
-                                },
-                                {
-                                    x: 925,
-                                    y: 280
-                                }
+                                { x: 1180, y: 350 },
+                                { x: 1100, y: 350 },
+                                { x: 1100, y: 280 },
+                                { x: 925, y: 280 }
                             ]
                         });
 
                         this.drawPolylineArrow({
                             points: [
-                                {
-                                    x: 1450,
-                                    y: 650
-                                },
-                                {
-                                    x: 1450,
-                                    y: 800
-                                },
-                                {
-                                    x: 925,
-                                    y: 800
-                                }
+                                { x: 1450, y: 650 },
+                                { x: 1450, y: 800 },
+                                { x: 925, y: 800 }
                             ]
                         });
                     }
@@ -807,7 +1051,7 @@ export class DeviousPadlockSettingsSubscreen extends BaseSubscreen {
                             const groupItem = InventoryGet(this.target, group.Name);
                             if (!groupItem) continue;
                             if (!group.IsItem()) continue;
-                            if (!isDeviousLock(groupItem)) continue;
+                            if (!isDeviousLock(groupItem, this.target)) continue;
                             let borderColor: string;
                             let fillColor: string;
                             if (
@@ -827,7 +1071,7 @@ export class DeviousPadlockSettingsSubscreen extends BaseSubscreen {
                                 } else {
                                     borderColor = ZoneBorderColor.CAN_BE_SYNCED;
                                     fillColor = ZoneFillColor.CAN_BE_SYNCED;
-                                };
+                                }
                             } else {
                                 borderColor = ZoneBorderColor.LIMITED;
                                 fillColor = ZoneFillColor.LIMITED;
@@ -844,10 +1088,12 @@ export class DeviousPadlockSettingsSubscreen extends BaseSubscreen {
                         window.addEventListener("click", this.syncingClickListener);
                         this.saveButtonElement.style.display = "none";
                         this.syncingSelectedProfileName = getText("settings.devious_padlock_editor.current_config");
-                        const { item, owner, ...rest } = this.padlockSettings;
-                        //@ts-expect-error
-                        this.syncingSelectedProfile ??= {};
+                        const { item, owner, lockTag, ...rest } = this.padlockSettings;
+                        this.syncingSelectedProfile ??= {
+                            padlockSettings: cloneDeep(rest)
+                        };
                         this.syncingSelectedProfile.padlockSettings = cloneDeep(rest);
+                        this.syncingSelectedProfile.settings = undefined;
 
                         this.createContainer({
                             x: 1250,
@@ -972,17 +1218,17 @@ export class DeviousPadlockSettingsSubscreen extends BaseSubscreen {
                             ],
                             onChange: async (configName) => {
                                 if (configName === getText("settings.devious_padlock_editor.current_config") || configName === "Current Config") {
-                                    const { item, owner, ...rest } = this.padlockSettings;
-                                    this.syncingSelectedProfile.padlockSettings = rest;
+                                    const { item: _item, owner: _owner, lockTag: _lockTag, ...currentRest } = this.padlockSettings;
+                                    this.syncingSelectedProfile.padlockSettings = cloneDeep(currentRest);
+                                    this.syncingSelectedProfile.settings = undefined;
                                     this.syncingSelectedProfileName = configName;
                                     return;
                                 }
                                 const profile = modStorage.deviousPadlock.profiles?.find((c) => c.name === configName);
                                 if (!profile) return;
-                                const { name, combination, ...rest } = profile;
-                                let settings: Omit<DeviousPadlockSettings, "item" | "owner"> = {};
-                                settings = cloneDeep(rest);
-                                if (combination) {
+                                const { name, combination, ...profileRest } = profile;
+                                const settings: Omit<DeviousPadlockSettings, "item" | "owner" | "lockTag"> = cloneDeep(profileRest);
+                                if (combination && combination.value.trim() !== "") {
                                     settings.combination = {
                                         type: combination.type,
                                         hash: await hashCombination(combination.value)
@@ -1002,27 +1248,47 @@ export class DeviousPadlockSettingsSubscreen extends BaseSubscreen {
                             padding: 2,
                             onClick: async () => {
                                 if (this.zoneNamesToSync.length === 0) return;
-                                const { combination, ...rest } = this.syncingSelectedProfile.padlockSettings;
-                                const config: DeviousPadlockUpdateData = rest;
+                                const { combination, ...restSync } = this.syncingSelectedProfile.padlockSettings;
+                                const config: DeviousPadlockUpdateData = {
+                                    baseLock: restSync.baseLock,
+                                    minimumRole: restSync.minimumRole,
+                                    memberNumbers: restSync.memberNumbers,
+                                    note: restSync.note,
+                                    preventCheatCommands: restSync.preventCheatCommands,
+                                    unlockTime: restSync.unlockTime
+                                };
                                 if (this.syncingSelectedProfile.settings?.combination) {
                                     config.combinationToLock = {
                                         type: this.syncingSelectedProfile.settings.combination.type,
                                         value: this.syncingSelectedProfile.settings.combination.value
                                     };
-                                }
-                                if (!this.syncingSelectedProfile.settings && this.combinationToLock.wasChanged) {
+                                } else if (!this.syncingSelectedProfile.settings && this.combinationToLock.wasChanged) {
                                     config.combinationToLock = {
                                         type: this.combinationToLock.type,
                                         value: this.combinationToLock.value
-                                    }
+                                    };
                                 }
+
                                 if (this.target.IsPlayer()) {
-                                    syncPadlockConfigurationWithItemGroups(this.zoneNamesToSync as AssetGroupItemName[], this.syncingSelectedProfile.padlockSettings);
+                                    const localConfig = cloneDeep(this.syncingSelectedProfile.padlockSettings);
+                                    if (!this.syncingSelectedProfile.settings && this.combinationToLock.wasChanged) {
+                                        if (this.combinationToLock.value.trim() === "") {
+                                            delete localConfig.combination;
+                                        } else {
+                                            localConfig.combination = {
+                                                type: this.combinationToLock.type,
+                                                hash: await hashCombination(this.combinationToLock.value)
+                                            };
+                                        }
+                                    }
+                                    syncPadlockConfigurationWithItemGroups(this.zoneNamesToSync as AssetGroupItemName[], localConfig);
                                 } else {
+                                    // Always address sync packets strictly to this.target.MemberNumber
                                     messagesManager.sendPacket<SyncPadlockMessageDto>("syncPadlockConfigurations", {
                                         groupNames: this.zoneNamesToSync as AssetGroupItemName[],
-                                        settings: config
-                                    });
+                                        settings: config,
+                                        targetMemberNumber: this.target.MemberNumber
+                                    }, this.target.MemberNumber);
                                 }
                                 this.exit();
                                 toastsManager.success({
@@ -1046,7 +1312,7 @@ export class DeviousPadlockSettingsSubscreen extends BaseSubscreen {
                         this.saveButtonElement.style.display = "";
                     }
                 }
-            ].filter(t => !!t),
+            ].filter((t): t is NonNullable<typeof t> => !!t),
             currentTabName: getText("settings.devious_padlock_editor.tabs.general")
         });
     }
