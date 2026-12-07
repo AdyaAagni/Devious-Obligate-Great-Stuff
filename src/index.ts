@@ -27,6 +27,7 @@ const CHANGELOG_ENTRIES: Array<{ title: string; items: string[] }> = [
             "Hardened padlock update, sync, placement, and removal packets with strict target verification and per-slot permission validation.",
             "Prevented stale sync rules or room sync events from overwriting new locks or spawning unintended locks.",
             "Fixed the Member Numbers editor for Exclusive Padlocks so member numbers can now be added, viewed, and removed reliably.",
+            "Added an Advanced option to block unauthorized external mod cheat buttons and bypasses (e.g. UltraBC release, unlock, item-swap, and force-leave buttons) while preserving official Bondage Club safewords.",
             "Added a legacy lock cleanup button (Unlock icon) in the DOGS main menu with a two-step warning confirmation to safely remove old/incompatible Devious Padlocks (including Experimental 1.0 locks) without affecting new Experimental 1.01+ locks or normal Bondage Club locks.",
             "Added a startup warning if an older or duplicate version of DOGS is still enabled in FUSAM."
         ]
