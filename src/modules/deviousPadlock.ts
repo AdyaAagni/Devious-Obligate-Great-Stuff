@@ -131,82 +131,102 @@ export function runDogsInternalAction<T>(fn: () => T): T {
 }
 
 let goldenDogsBadgeCanvas: HTMLCanvasElement | null = null;
+let goldenDogsBadgeFallbackImg: HTMLImageElement | null = null;
 let isBuildingGoldenDogsBadge = false;
+let handledByPrimaryOverlayHook = false;
 
 /**
  * Generates and caches a subtle matte-gold tinted version of the Devious Padlock icon
  * so chatroom rendering stays crisp and has zero per-frame filter overhead.
  */
-function getGoldenDogsRoomBadge(): HTMLCanvasElement | null {
+function getGoldenDogsRoomBadge(): HTMLCanvasElement | HTMLImageElement | null {
 	if (goldenDogsBadgeCanvas) return goldenDogsBadgeCanvas;
+	if (goldenDogsBadgeFallbackImg) return goldenDogsBadgeFallbackImg;
 	if (isBuildingGoldenDogsBadge) return null;
 	isBuildingGoldenDogsBadge = true;
 
-	const img = new Image();
-	img.crossOrigin = "anonymous";
-	img.onload = () => {
-		try {
-			const size = 64;
-			const pad = 6;
-			const drawSize = size - pad * 2;
-
-			const tmp = document.createElement("canvas");
-			tmp.width = size;
-			tmp.height = size;
-			const tmpCtx = tmp.getContext("2d");
-			if (!tmpCtx) return;
-
-			// Base grayscale silhouette preserving all original shading and keyhole details
-			tmpCtx.filter = "grayscale(1) contrast(1.08) brightness(1.08)";
-			tmpCtx.drawImage(img, pad, pad, drawSize, drawSize);
-			tmpCtx.filter = "none";
-
-			// Subtle matte champagne-to-antique-gold gradient
-			const grad = tmpCtx.createLinearGradient(0, pad, size, size - pad);
-			grad.addColorStop(0, "#ebd79b");
-			grad.addColorStop(0.5, "#c9a354");
-			grad.addColorStop(1, "#987431");
-
-			// Lift shadows slightly into warm antique bronze and tint midtones/highlights into muted gold
-			tmpCtx.globalCompositeOperation = "source-atop";
-			tmpCtx.globalAlpha = 0.52;
-			tmpCtx.fillStyle = grad;
-			tmpCtx.fillRect(0, 0, size, size);
-
-			tmpCtx.globalCompositeOperation = "color";
-			tmpCtx.globalAlpha = 0.9;
-			tmpCtx.fillStyle = grad;
-			tmpCtx.fillRect(0, 0, size, size);
-
-			// Restore exact original transparency mask
-			tmpCtx.globalCompositeOperation = "destination-in";
-			tmpCtx.globalAlpha = 1;
-			tmpCtx.drawImage(img, pad, pad, drawSize, drawSize);
-
-			// Final cached canvas with a soft dark drop-shadow for readability on light and dark rooms
-			const finalCanvas = document.createElement("canvas");
-			finalCanvas.width = size;
-			finalCanvas.height = size;
-			const finalCtx = finalCanvas.getContext("2d");
-			if (!finalCtx) return;
-
-			finalCtx.save();
-			finalCtx.shadowColor = "rgba(0, 0, 0, 0.72)";
-			finalCtx.shadowBlur = 4;
-			finalCtx.shadowOffsetX = 0;
-			finalCtx.shadowOffsetY = 1;
-			finalCtx.drawImage(tmp, 0, 0);
-			finalCtx.restore();
-
-			goldenDogsBadgeCanvas = finalCanvas;
-		} catch (error) {
-			logger.warn("Failed to build golden DOGS room badge:", error);
+	const loadImage = (useCors: boolean) => {
+		const img = new Image();
+		if (useCors && !deviousPadlockImage.startsWith("data:")) {
+			img.crossOrigin = "anonymous";
 		}
+		img.onload = () => {
+			try {
+				const size = 64;
+				const pad = 6;
+				const drawSize = size - pad * 2;
+
+				const tmp = document.createElement("canvas");
+				tmp.width = size;
+				tmp.height = size;
+				const tmpCtx = tmp.getContext("2d");
+				if (!tmpCtx) {
+					goldenDogsBadgeFallbackImg = img;
+					return;
+				}
+
+				// Base grayscale silhouette preserving all original shading and keyhole details
+				tmpCtx.filter = "grayscale(1) contrast(1.08) brightness(1.08)";
+				tmpCtx.drawImage(img, pad, pad, drawSize, drawSize);
+				tmpCtx.filter = "none";
+
+				// Subtle matte champagne-to-antique-gold gradient
+				const grad = tmpCtx.createLinearGradient(0, pad, size, size - pad);
+				grad.addColorStop(0, "#ebd79b");
+				grad.addColorStop(0.5, "#c9a354");
+				grad.addColorStop(1, "#987431");
+
+				// Lift shadows slightly into warm antique bronze and tint midtones/highlights into muted gold
+				tmpCtx.globalCompositeOperation = "source-atop";
+				tmpCtx.globalAlpha = 0.52;
+				tmpCtx.fillStyle = grad;
+				tmpCtx.fillRect(0, 0, size, size);
+
+				tmpCtx.globalCompositeOperation = "color";
+				tmpCtx.globalAlpha = 0.9;
+				tmpCtx.fillStyle = grad;
+				tmpCtx.fillRect(0, 0, size, size);
+
+				// Restore exact original transparency mask
+				tmpCtx.globalCompositeOperation = "destination-in";
+				tmpCtx.globalAlpha = 1;
+				tmpCtx.drawImage(img, pad, pad, drawSize, drawSize);
+
+				// Final cached canvas with a soft dark drop-shadow for readability on light and dark rooms
+				const finalCanvas = document.createElement("canvas");
+				finalCanvas.width = size;
+				finalCanvas.height = size;
+				const finalCtx = finalCanvas.getContext("2d");
+				if (!finalCtx) {
+					goldenDogsBadgeFallbackImg = img;
+					return;
+				}
+
+				finalCtx.save();
+				finalCtx.shadowColor = "rgba(0, 0, 0, 0.72)";
+				finalCtx.shadowBlur = 4;
+				finalCtx.shadowOffsetX = 0;
+				finalCtx.shadowOffsetY = 1;
+				finalCtx.drawImage(tmp, 0, 0);
+				finalCtx.restore();
+
+				goldenDogsBadgeCanvas = finalCanvas;
+			} catch (error) {
+				logger.warn("Failed to tint golden DOGS room badge, using base icon:", error);
+				goldenDogsBadgeFallbackImg = img;
+			}
+		};
+		img.onerror = () => {
+			if (useCors && !deviousPadlockImage.startsWith("data:")) {
+				loadImage(false);
+			} else {
+				isBuildingGoldenDogsBadge = false;
+			}
+		};
+		img.src = deviousPadlockImage;
 	};
-	img.onerror = () => {
-		isBuildingGoldenDogsBadge = false;
-	};
-	img.src = deviousPadlockImage;
+
+	loadImage(true);
 	return null;
 }
 
@@ -215,7 +235,7 @@ function getGoldenDogsRoomBadge(): HTMLCanvasElement | null {
  * (mirroring ER's second-row position on the right) for any player running DOGS.
  */
 function drawDogsRoomIndicator(C: Character, CharX: number, CharY: number, Zoom: number): void {
-	if (!C || modStorage?.misc?.showRoomIndicator === false) return;
+	if (!C || typeof C.IsPlayer !== "function" || modStorage?.misc?.showRoomIndicator === false) return;
 	const hideIconState = (window as unknown as { ChatRoomHideIconState?: number }).ChatRoomHideIconState;
 	if (typeof hideIconState === "number" && hideIconState !== 0) return;
 
@@ -225,9 +245,9 @@ function drawDogsRoomIndicator(C: Character, CharX: number, CharY: number, Zoom:
 	const badge = getGoldenDogsRoomBadge();
 	if (!badge) return;
 
-	const iconSize = 38 * Zoom;
-	const iconX = CharX + 116 * Zoom;
-	const iconY = CharY + 72 * Zoom;
+	const iconSize = 40 * Zoom;
+	const iconX = CharX + 114 * Zoom;
+	const iconY = CharY + 66 * Zoom;
 	const isHovered = typeof MouseIn === "function" && MouseIn(iconX, iconY, iconSize, iconSize);
 
 	MainCanvas.save();
@@ -2587,11 +2607,40 @@ export async function loadDeviousPadlock(): Promise<void> {
 	});
 
 	// Draw the subtle golden DOGS indicator icon above DOGS users in chat rooms
+	// BC R105+ / R134 uses ChatRoomCharacterViewDrawOverlay; keep fallbacks for other BC versions
+	const tryDrawFromOverlayArgs = (args: unknown[], isPrimary: boolean) => {
+		const [C, CharX, CharY, Zoom] = args as [Character, number, number, number];
+		if (
+			C &&
+			typeof C === "object" &&
+			typeof C.IsPlayer === "function" &&
+			typeof CharX === "number" &&
+			typeof CharY === "number" &&
+			typeof Zoom === "number"
+		) {
+			if (isPrimary) handledByPrimaryOverlayHook = true;
+			drawDogsRoomIndicator(C, CharX, CharY, Zoom);
+		}
+	};
+
+	safeHookOptional("ChatRoomCharacterViewDrawOverlay", HookPriority.OBSERVE, (args, next) => {
+		const ret = next(args);
+		tryDrawFromOverlayArgs(args, true);
+		return ret;
+	});
+
+	safeHookOptional("ChatRoomDrawCharacterStatusIcons", HookPriority.OBSERVE, (args, next) => {
+		const ret = next(args);
+		if (!handledByPrimaryOverlayHook) {
+			tryDrawFromOverlayArgs(args, false);
+		}
+		return ret;
+	});
+
 	safeHookOptional("ChatRoomDrawCharacterOverlay", HookPriority.OBSERVE, (args, next) => {
 		const ret = next(args);
-		const [C, CharX, CharY, Zoom] = args as [Character, number, number, number];
-		if (C && typeof CharX === "number" && typeof CharY === "number" && typeof Zoom === "number") {
-			drawDogsRoomIndicator(C, CharX, CharY, Zoom);
+		if (!handledByPrimaryOverlayHook) {
+			tryDrawFromOverlayArgs(args, false);
 		}
 		return ret;
 	});
