@@ -25,7 +25,7 @@ const CHANGELOG_ENTRIES: Array<{ title: string; items: string[] }> = [
         items: [
             "Fixed a crash when using Remote Control (/connect) in current Bondage Club versions (R134+) and improved Remote Control menu stability.",
             "Fixed an issue where outfits with many Devious Padlocks (e.g. BCX item imports) failed to sync properly by drastically reducing room sync payload size.",
-            "Strengthened anti-cheat protection against external cheat mods (such as BCC and UltraBC), covering direct packet bypasses, silent tampering, and unauthorized attempts to free other players.",
+            "Strengthened anti-cheat protection against external mods, covering direct packet bypasses, silent tampering, and unauthorized attempts to free other players.",
             "Expanded the blocked cheat command list and clarified in the Advanced tab that automatic lock reapplying always stays enabled.",
             "Added a subtle golden Devious Padlock badge above DOGS users in chat rooms (positioned cleanly below BCX with a version tooltip on hover, toggleable in the DOGS main menu)."
         ]
