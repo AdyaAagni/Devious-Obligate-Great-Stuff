@@ -135,6 +135,48 @@ let goldenDogsBadgeFallbackImg: HTMLImageElement | null = null;
 let isBuildingGoldenDogsBadge = false;
 let handledByPrimaryOverlayHook = false;
 
+const pinnedDogsBadgeTooltipUntil = new Map<number, number>();
+const lastRenderedDogsBadgeRects = new Map<number, { x: number; y: number; size: number }>();
+let hasInstalledDogsBadgeTapTracker = false;
+
+function getCharacterBadgeKey(C: Character): number | null {
+	if (typeof C.MemberNumber === "number" && Number.isFinite(C.MemberNumber)) {
+		return C.MemberNumber;
+	}
+	return C.IsPlayer?.() ? -1 : null;
+}
+
+function installDogsBadgeTapTracker(): void {
+	if (hasInstalledDogsBadgeTapTracker) return;
+	hasInstalledDogsBadgeTapTracker = true;
+
+	// Capture pointer/mouse taps on the golden badge so touch/tablet users can view
+	// the version tooltip for 3.5s without accidentally opening the character dialog.
+	const handleBadgeTap = (event: Event) => {
+		if (CurrentScreen !== "ChatRoom" || !ServerPlayerIsInChatRoom()) return;
+		if (modStorage?.misc?.showRoomIndicator === false) return;
+		const hideIconState = (window as unknown as { ChatRoomHideIconState?: number }).ChatRoomHideIconState;
+		if (typeof hideIconState === "number" && hideIconState !== 0) return;
+		if (typeof MouseIn !== "function") return;
+
+		for (const [memberKey, rect] of lastRenderedDogsBadgeRects.entries()) {
+			if (MouseIn(rect.x, rect.y, rect.size, rect.size)) {
+				pinnedDogsBadgeTooltipUntil.set(memberKey, Date.now() + 3500);
+				event.preventDefault();
+				event.stopPropagation();
+				if (typeof (event as Event & { stopImmediatePropagation?: () => void }).stopImmediatePropagation === "function") {
+					(event as Event & { stopImmediatePropagation: () => void }).stopImmediatePropagation();
+				}
+				return;
+			}
+		}
+	};
+
+	window.addEventListener("pointerdown", handleBadgeTap, true);
+	window.addEventListener("mousedown", handleBadgeTap, true);
+	window.addEventListener("click", handleBadgeTap, true);
+}
+
 /**
  * Generates and caches a subtle matte-gold tinted version of the Devious Padlock icon
  * so chatroom rendering stays crisp and has zero per-frame filter overhead.
@@ -248,14 +290,26 @@ function drawDogsRoomIndicator(C: Character, CharX: number, CharY: number, Zoom:
 	const iconSize = 40 * Zoom;
 	const iconX = CharX + 114 * Zoom;
 	const iconY = CharY + 66 * Zoom;
+
+	const badgeKey = getCharacterBadgeKey(C);
+	if (badgeKey !== null) {
+		lastRenderedDogsBadgeRects.set(badgeKey, { x: iconX, y: iconY, size: iconSize });
+	}
+
 	const isHovered = typeof MouseIn === "function" && MouseIn(iconX, iconY, iconSize, iconSize);
+	const pinnedUntil = badgeKey !== null ? (pinnedDogsBadgeTooltipUntil.get(badgeKey) ?? 0) : 0;
+	const isPinned = pinnedUntil > Date.now();
+	if (!isPinned && pinnedUntil !== 0 && badgeKey !== null) {
+		pinnedDogsBadgeTooltipUntil.delete(badgeKey);
+	}
+	const showTooltip = isHovered || isPinned;
 
 	MainCanvas.save();
-	MainCanvas.globalAlpha = isHovered ? 1.0 : 0.84;
+	MainCanvas.globalAlpha = showTooltip ? 1.0 : 0.84;
 	MainCanvas.drawImage(badge, iconX, iconY, iconSize, iconSize);
 	MainCanvas.restore();
 
-	if (isHovered) {
+	if (showTooltip) {
 		const versionText = C.IsPlayer()
 			? (MOD_DATA.version || modStorage.version || "Active")
 			: (dogsData.version || "Active");
@@ -2608,6 +2662,8 @@ export async function loadDeviousPadlock(): Promise<void> {
 
 	// Draw the subtle golden DOGS indicator icon above DOGS users in chat rooms
 	// BC R105+ / R134 uses ChatRoomCharacterViewDrawOverlay; keep fallbacks for other BC versions
+	installDogsBadgeTapTracker();
+
 	const tryDrawFromOverlayArgs = (args: unknown[], isPrimary: boolean) => {
 		const [C, CharX, CharY, Zoom] = args as [Character, number, number, number];
 		if (
