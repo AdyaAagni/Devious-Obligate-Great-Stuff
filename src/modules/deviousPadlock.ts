@@ -2117,9 +2117,56 @@ export async function loadDeviousPadlock(): Promise<void> {
 			typeof item.Property.LockMessage === "string" &&
 			item.Property.LockMessage.startsWith("\u200b");
 
+		if (fromPayload || fromItem || fromMarker) {
+			item.Property.IsDeviousLock = true;
+		}
+
+		const honestFromPayload = properties != null && (properties as Record<string, unknown>).HonestLock === HONEST_LOCK_MARKER;
+		const honestFromItem = (item.Property as Record<string, unknown>).HonestLock === HONEST_LOCK_MARKER;
+		if (honestFromPayload || honestFromItem) {
+			(item.Property as Record<string, unknown>).HonestLock = HONEST_LOCK_MARKER;
+		}
+
+		return result;
+	});
+
+	hookFunction("DialogSetStatus", HookPriority.ADD_BEHAVIOR, (args, next) => {
+		const C = CurrentCharacter!;
+		const [status] = args;
+		if (
+			typeof status === "string" &&
+			status.startsWith("This looks like its locked by a") &&
+			isDeviousLock(InventoryGet(C, C.FocusGroup!.Name), C) &&
+			(C.IsPlayer() || C.DOGS)
+		) {
+			if (C.IsPlayer()) {
+				args[0] = "This looks like its locked by a devious padlock, you are totally helpless :3";
+			} else {
+				args[0] = `This looks like its locked by a devious padlock, ${getNickname(C)} is totally helpless :3`;
+			}
+		}
+		return next(args);
+	});
+
+	hookFunction("ChatRoomSync", HookPriority.OBSERVE, (args, next) => {
+		let ret: unknown;
+		remoteSyncDepth++;
+		try {
+			ret = next(args);
+		} finally {
+			remoteSyncDepth--;
+		}
+		if (Array.isArray(ChatRoomCharacter)) {
+			ChatRoomCharacter.forEach((c) => syncRemoteDeviousLockFlags(c));
+		}
+		checkDeviousPadlocks(Player, true);
+		return ret;
+	});
+
 	hookFunction("ChatRoomCharacterItemUpdate", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
 		if (remoteControlIsInteracting) return next(args);
-		const [target, groupName] = args as [Character | undefined, AssetGroupItemName | undefined];
+		const target = args[0] as Character | undefined;
+		const groupName = args[1] as AssetGroupItemName | undefined;
 		if (
 			target &&
 			groupName &&
