@@ -16,20 +16,27 @@ import { getText } from "zois-core/localization";
 import changelog from "../changelog.json";
 import { showChangelogModal } from "zois-core/changelogs";
 
-const MOD_VERSION = "Experimental 1.01";
+const MOD_VERSION = "Experimental 1.02";
 const MY_GITHUB_REPO_URL = "https://github.com/AdyaAagni/Devious-Obligate-Great-Stuff";
 
 const CHANGELOG_ENTRIES: Array<{ title: string; items: string[] }> = [
     {
+        title: "Experimental 1.02",
+        items: [
+            "Fixed a crash when using Remote Control (/connect) in current Bondage Club versions (R134+) and improved Remote Control menu stability.",
+            "Fixed an issue where outfits with many Devious Padlocks (e.g. BCX item imports) failed to sync properly by drastically reducing room sync payload size.",
+            "Strengthened anti-cheat protection against external cheat mods (such as BCC and UltraBC), covering direct packet bypasses, silent tampering, and unauthorized attempts to free other players.",
+            "Expanded the blocked cheat command list and clarified in the Advanced tab that automatic lock reapplying always stays enabled.",
+            "Added a subtle golden Devious Padlock badge above DOGS users in chat rooms (positioned cleanly below BCX with a version tooltip on hover, toggleable in the DOGS main menu)."
+        ]
+    },
+    {
         title: "Experimental 1.01",
         items: [
-            "Fixed a critical bug where syncing or editing padlock settings could leak onto other players wearing a padlock on the same slot in the room.",
-            "Hardened padlock update, sync, placement, and removal packets with strict target verification and per-slot permission validation.",
-            "Prevented stale sync rules or room sync events from overwriting new locks or spawning unintended locks.",
-            "Fixed the Member Numbers editor for Exclusive Padlocks so member numbers can now be added, viewed, and removed reliably.",
-            "Added an Advanced option to block unauthorized external mod cheat buttons and bypasses (e.g. UltraBC release, unlock, item-swap, and force-leave buttons) while preserving official Bondage Club safewords.",
-            "Added a legacy lock cleanup button (Unlock icon) in the DOGS main menu with a two-step warning confirmation to safely remove old/incompatible Devious Padlocks (including Experimental 1.0 locks) without affecting new Experimental 1.01+ locks or normal Bondage Club locks.",
-            "Added a startup warning if an older or duplicate version of DOGS is still enabled in FUSAM."
+            "Fixed cross-player padlock syncing leaks and hardened packet target & permission validation.",
+            "Fixed the Member Numbers editor for Exclusive Padlocks.",
+            "Added an Advanced option to block external cheat mod buttons while keeping official safewords working.",
+            "Added the legacy lock cleanup button in the main menu and a startup warning for duplicate FUSAM installs."
         ]
     }
 ];
@@ -170,7 +177,7 @@ function showDuplicateDogsWarningModal(): void {
     p1.style.border = "1px solid #fecaca";
     p1.style.borderRadius = "8px";
     p1.style.padding = "12px 14px";
-    p1.textContent = "An older or duplicate version of DOGS is currently active alongside DOGS Experimental 1.01. Running both versions at the same time causes conflicts and padlock bugs.";
+    p1.textContent = `An older or duplicate version of DOGS is currently active alongside DOGS ${MOD_VERSION}. Running both versions at the same time causes conflicts and padlock bugs.`;
 
     const p2 = document.createElement("p");
     p2.style.margin = "0";
@@ -260,7 +267,7 @@ function patchChangelogModal(root: Node): void {
     if (modalBox.dataset.dogsCustomChangelog === "true") return;
     modalBox.dataset.dogsCustomChangelog = "true";
 
-    // Remove the extra "v" in "vExperimental 1.01" inside the modal header
+    // Remove the extra "v" in "vExperimental 1.02" inside the modal header
     const walker = document.createTreeWalker(headerEl, NodeFilter.SHOW_TEXT);
     let textNode = walker.nextNode();
     while (textNode) {

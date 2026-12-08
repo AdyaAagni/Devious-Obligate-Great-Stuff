@@ -1,7 +1,7 @@
 import { BaseSubscreen } from "zois-core/ui";
 import { DeviousPadlockSubscreen } from "./deviousPadlockSubscreen";
 import { RemoteControlSubscreen } from "./remoteControlSubscreen";
-import { syncStorage } from "modules/storage";
+import { modStorage, syncStorage } from "modules/storage";
 import { MOD_DATA } from "zois-core";
 import { StyleModule, TypeModule } from "zois-core/shard-modules";
 import { ProfilesSubscreen } from "./profilesSubscreen";
@@ -220,6 +220,18 @@ export class MainSubscreen extends BaseSubscreen {
             btn.addEventListener("click", () => {
                 this.setSubscreen(s);
             });
+        });
+
+        this.createCheckbox({
+            text: "Show golden DOGS icon above players in chat rooms",
+            x: 220,
+            y: 595,
+            width: 760,
+            isChecked: modStorage.misc?.showRoomIndicator ?? true,
+            onChange() {
+                modStorage.misc ??= {};
+                modStorage.misc.showRoomIndicator = !(modStorage.misc.showRoomIndicator ?? true);
+            }
         });
 
         this.createCard({

@@ -1045,7 +1045,7 @@ export class DeviousPadlockSettingsSubscreen extends BaseSubscreen {
                         });
 
                         this.createCheckbox({
-                            text: "Prevent cheat mod buttons & bypasses (e.g. UltraBC)",
+                            text: "Prevent cheat mod buttons & bypasses (e.g. UltraBC, BCC)",
                             x: 100,
                             y: 300,
                             width: 950,
@@ -1057,7 +1057,7 @@ export class DeviousPadlockSettingsSubscreen extends BaseSubscreen {
                         });
 
                         this.createText({
-                            text: "Blocks unauthorized release, unlock, item-removal, item-replacement, outfit-override, and force-leave buttons from external mods (such as UltraBC) while keeping official Bondage Club safewords and keyholders working normally.",
+                            text: "Extra protection on top of automatic lock reapplying (reapply always stays enabled). Blocks unauthorized release, unlock, item-removal, item-replacement, outfit-override, and force-leave bypasses from external cheat mods (such as UltraBC and BCC) — both on yourself and on other players — while keeping official Bondage Club safewords and keyholders working normally.",
                             x: 100,
                             y: 400,
                             width: 950,

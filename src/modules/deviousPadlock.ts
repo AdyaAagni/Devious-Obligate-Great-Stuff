@@ -1,5 +1,5 @@
 import { ModStorage, modStorage, SavedItem, syncStorage } from "./storage";
-import { colorsEqual, getNickname, getPlayer, waitFor } from "zois-core";
+import { colorsEqual, getNickname, getPlayer, MOD_DATA, waitFor } from "zois-core";
 import { hookFunction, HookPriority } from "zois-core/mod-sdk";
 import { messagesManager } from "zois-core/messaging";
 import { getCurrentSubscreen, setSubscreen } from "zois-core/ui";
@@ -130,6 +130,173 @@ export function runDogsInternalAction<T>(fn: () => T): T {
 	}
 }
 
+let goldenDogsBadgeCanvas: HTMLCanvasElement | null = null;
+let goldenDogsBadgeFallbackImg: HTMLImageElement | null = null;
+let isBuildingGoldenDogsBadge = false;
+let handledByPrimaryOverlayHook = false;
+
+/**
+ * Generates and caches a subtle matte-gold tinted version of the Devious Padlock icon
+ * so chatroom rendering stays crisp and has zero per-frame filter overhead.
+ */
+function getGoldenDogsRoomBadge(): HTMLCanvasElement | HTMLImageElement | null {
+	if (goldenDogsBadgeCanvas) return goldenDogsBadgeCanvas;
+	if (goldenDogsBadgeFallbackImg) return goldenDogsBadgeFallbackImg;
+	if (isBuildingGoldenDogsBadge) return null;
+	isBuildingGoldenDogsBadge = true;
+
+	const loadImage = (useCors: boolean) => {
+		const img = new Image();
+		if (useCors && !deviousPadlockImage.startsWith("data:")) {
+			img.crossOrigin = "anonymous";
+		}
+		img.onload = () => {
+			try {
+				const size = 64;
+				const pad = 6;
+				const drawSize = size - pad * 2;
+
+				const tmp = document.createElement("canvas");
+				tmp.width = size;
+				tmp.height = size;
+				const tmpCtx = tmp.getContext("2d");
+				if (!tmpCtx) {
+					goldenDogsBadgeFallbackImg = img;
+					return;
+				}
+
+				// Base grayscale silhouette preserving all original shading and keyhole details
+				tmpCtx.filter = "grayscale(1) contrast(1.08) brightness(1.08)";
+				tmpCtx.drawImage(img, pad, pad, drawSize, drawSize);
+				tmpCtx.filter = "none";
+
+				// Subtle matte champagne-to-antique-gold gradient
+				const grad = tmpCtx.createLinearGradient(0, pad, size, size - pad);
+				grad.addColorStop(0, "#ebd79b");
+				grad.addColorStop(0.5, "#c9a354");
+				grad.addColorStop(1, "#987431");
+
+				// Lift shadows slightly into warm antique bronze and tint midtones/highlights into muted gold
+				tmpCtx.globalCompositeOperation = "source-atop";
+				tmpCtx.globalAlpha = 0.52;
+				tmpCtx.fillStyle = grad;
+				tmpCtx.fillRect(0, 0, size, size);
+
+				tmpCtx.globalCompositeOperation = "color";
+				tmpCtx.globalAlpha = 0.9;
+				tmpCtx.fillStyle = grad;
+				tmpCtx.fillRect(0, 0, size, size);
+
+				// Restore exact original transparency mask
+				tmpCtx.globalCompositeOperation = "destination-in";
+				tmpCtx.globalAlpha = 1;
+				tmpCtx.drawImage(img, pad, pad, drawSize, drawSize);
+
+				// Final cached canvas with a soft dark drop-shadow for readability on light and dark rooms
+				const finalCanvas = document.createElement("canvas");
+				finalCanvas.width = size;
+				finalCanvas.height = size;
+				const finalCtx = finalCanvas.getContext("2d");
+				if (!finalCtx) {
+					goldenDogsBadgeFallbackImg = img;
+					return;
+				}
+
+				finalCtx.save();
+				finalCtx.shadowColor = "rgba(0, 0, 0, 0.72)";
+				finalCtx.shadowBlur = 4;
+				finalCtx.shadowOffsetX = 0;
+				finalCtx.shadowOffsetY = 1;
+				finalCtx.drawImage(tmp, 0, 0);
+				finalCtx.restore();
+
+				goldenDogsBadgeCanvas = finalCanvas;
+			} catch (error) {
+				logger.warn("Failed to tint golden DOGS room badge, using base icon:", error);
+				goldenDogsBadgeFallbackImg = img;
+			}
+		};
+		img.onerror = () => {
+			if (useCors && !deviousPadlockImage.startsWith("data:")) {
+				loadImage(false);
+			} else {
+				isBuildingGoldenDogsBadge = false;
+			}
+		};
+		img.src = deviousPadlockImage;
+	};
+
+	loadImage(true);
+	return null;
+}
+
+/**
+ * Draws a subtle golden Devious Padlock indicator below the top-left BCX icon slot
+ * (mirroring ER's second-row position on the right) for any player running DOGS.
+ */
+function drawDogsRoomIndicator(C: Character, CharX: number, CharY: number, Zoom: number): void {
+	if (!C || typeof C.IsPlayer !== "function" || modStorage?.misc?.showRoomIndicator === false) return;
+	const hideIconState = (window as unknown as { ChatRoomHideIconState?: number }).ChatRoomHideIconState;
+	if (typeof hideIconState === "number" && hideIconState !== 0) return;
+
+	const dogsData = C.IsPlayer() ? modStorage : C.DOGS;
+	if (!dogsData) return;
+
+	const badge = getGoldenDogsRoomBadge();
+	if (!badge) return;
+
+	const iconSize = 40 * Zoom;
+	const iconX = CharX + 114 * Zoom;
+	const iconY = CharY + 66 * Zoom;
+	const isHovered = typeof MouseIn === "function" && MouseIn(iconX, iconY, iconSize, iconSize);
+
+	MainCanvas.save();
+	MainCanvas.globalAlpha = isHovered ? 1.0 : 0.84;
+	MainCanvas.drawImage(badge, iconX, iconY, iconSize, iconSize);
+	MainCanvas.restore();
+
+	if (isHovered) {
+		const versionText = C.IsPlayer()
+			? (MOD_DATA.version || modStorage.version || "Active")
+			: (dogsData.version || "Active");
+		const label = `DOGS • ${versionText}`;
+
+		MainCanvas.save();
+		const fontSize = Math.max(13, Math.round(18 * Zoom));
+		MainCanvas.font = `${fontSize}px ${CommonGetFontName()}`;
+		const textWidth = MainCanvas.measureText(label).width;
+		const boxPadX = 10;
+		const boxHeight = fontSize + 10;
+		const boxWidth = textWidth + boxPadX * 2;
+		const boxX = Math.max(8, Math.min(2000 - boxWidth - 8, iconX + iconSize / 2 - boxWidth / 2));
+		const boxY = Math.max(8, iconY - boxHeight - 6);
+
+		MainCanvas.fillStyle = "rgba(18, 16, 14, 0.88)";
+		MainCanvas.strokeStyle = "rgba(212, 175, 95, 0.85)";
+		MainCanvas.lineWidth = 1.5;
+		const radius = 6;
+		MainCanvas.beginPath();
+		MainCanvas.moveTo(boxX + radius, boxY);
+		MainCanvas.lineTo(boxX + boxWidth - radius, boxY);
+		MainCanvas.quadraticCurveTo(boxX + boxWidth, boxY, boxX + boxWidth, boxY + radius);
+		MainCanvas.lineTo(boxX + boxWidth, boxY + boxHeight - radius);
+		MainCanvas.quadraticCurveTo(boxX + boxWidth, boxY + boxHeight, boxX + boxWidth - radius, boxY + boxHeight);
+		MainCanvas.lineTo(boxX + radius, boxY + boxHeight);
+		MainCanvas.quadraticCurveTo(boxX, boxY + boxHeight, boxX, boxY + boxHeight - radius);
+		MainCanvas.lineTo(boxX, boxY + radius);
+		MainCanvas.quadraticCurveTo(boxX, boxY, boxX + radius, boxY);
+		MainCanvas.closePath();
+		MainCanvas.fill();
+		MainCanvas.stroke();
+
+		MainCanvas.fillStyle = "#f2dfb0";
+		MainCanvas.textAlign = "center";
+		MainCanvas.textBaseline = "middle";
+		MainCanvas.fillText(label, boxX + boxWidth / 2, boxY + boxHeight / 2 + 1);
+		MainCanvas.restore();
+	}
+}
+
 function isGroupProtectedFromCheatButtons(
 	groupName: AssetGroupItemName | undefined,
 	target: Character = Player
@@ -195,6 +362,70 @@ function notifyCheatBypassAttempt(actionLabel: string, target: Character = Playe
 			);
 		}
 	}
+}
+
+function resolveCharacterFromUpdatePayload(data: Record<string, unknown>): Character | null {
+	if (typeof data.MemberNumber === "number") {
+		if (data.MemberNumber === Player.MemberNumber) return Player;
+		return getPlayer(data.MemberNumber) ?? null;
+	}
+	if (typeof data.ID === "string" && data.ID !== "") {
+		if (Player.OnlineID && data.ID === Player.OnlineID) return Player;
+		if (Array.isArray(ChatRoomCharacter)) {
+			const found = ChatRoomCharacter.find((c) => c.OnlineID === data.ID);
+			if (found) return found;
+		}
+	}
+	return null;
+}
+
+function hasStrippedProtectedLockInAppearance(target: Character): boolean {
+	const itemGroups = target.IsPlayer()
+		? modStorage.deviousPadlock?.itemGroups
+		: target.DOGS?.deviousPadlock?.itemGroups;
+	if (!itemGroups) return false;
+
+	for (const rawGroup of Object.keys(itemGroups)) {
+		const groupName = rawGroup as AssetGroupItemName;
+		if (!isGroupProtectedFromCheatButtons(groupName, target)) continue;
+		const settings = getPadlockSettings(target, groupName);
+		if (!settings) continue;
+		const currentItem = InventoryGet(target, groupName);
+		const lockMissing =
+			!currentItem ||
+			currentItem.Asset?.Name !== settings.item.name ||
+			!currentItem.Property?.LockedBy;
+		if (lockMissing) {
+			return true;
+		}
+	}
+	return false;
+}
+
+function hasStrippedProtectedLockInBundle(
+	target: Character,
+	bundle: Array<{ Group?: string; Name?: string; Property?: ItemPropertiesMinimized }>
+): boolean {
+	const itemGroups = target.IsPlayer()
+		? modStorage.deviousPadlock?.itemGroups
+		: target.DOGS?.deviousPadlock?.itemGroups;
+	if (!itemGroups) return false;
+
+	for (const rawGroup of Object.keys(itemGroups)) {
+		const groupName = rawGroup as AssetGroupItemName;
+		if (!isGroupProtectedFromCheatButtons(groupName, target)) continue;
+		const settings = getPadlockSettings(target, groupName);
+		if (!settings) continue;
+		const bundledItem = bundle.find((entry) => entry?.Group === groupName);
+		const lockMissing =
+			!bundledItem ||
+			bundledItem.Name !== settings.item.name ||
+			!bundledItem.Property?.LockedBy;
+		if (lockMissing) {
+			return true;
+		}
+	}
+	return false;
 }
 
 function resolveCharacterFromUpdatePayload(data: Record<string, unknown>): Character | null {
@@ -2437,6 +2668,45 @@ export async function loadDeviousPadlock(): Promise<void> {
 			logger.warn("Failed to inspect/rewrite outgoing ServerSend packet:", error);
 		}
 		return next(args);
+	});
+
+	// Draw the subtle golden DOGS indicator icon above DOGS users in chat rooms
+	// BC R105+ / R134 uses ChatRoomCharacterViewDrawOverlay; keep fallbacks for other BC versions
+	const tryDrawFromOverlayArgs = (args: unknown[], isPrimary: boolean) => {
+		const [C, CharX, CharY, Zoom] = args as [Character, number, number, number];
+		if (
+			C &&
+			typeof C === "object" &&
+			typeof C.IsPlayer === "function" &&
+			typeof CharX === "number" &&
+			typeof CharY === "number" &&
+			typeof Zoom === "number"
+		) {
+			if (isPrimary) handledByPrimaryOverlayHook = true;
+			drawDogsRoomIndicator(C, CharX, CharY, Zoom);
+		}
+	};
+
+	safeHookOptional("ChatRoomCharacterViewDrawOverlay", HookPriority.OBSERVE, (args, next) => {
+		const ret = next(args);
+		tryDrawFromOverlayArgs(args, true);
+		return ret;
+	});
+
+	safeHookOptional("ChatRoomDrawCharacterStatusIcons", HookPriority.OBSERVE, (args, next) => {
+		const ret = next(args);
+		if (!handledByPrimaryOverlayHook) {
+			tryDrawFromOverlayArgs(args, false);
+		}
+		return ret;
+	});
+
+	safeHookOptional("ChatRoomDrawCharacterOverlay", HookPriority.OBSERVE, (args, next) => {
+		const ret = next(args);
+		if (!handledByPrimaryOverlayHook) {
+			tryDrawFromOverlayArgs(args, false);
+		}
+		return ret;
 	});
 
 	hookFunction("TextLoad", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
