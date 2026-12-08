@@ -9055,7 +9055,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
                 }
               });
               this.createCheckbox({
-                text: "Prevent cheat mod buttons & bypasses (e.g. UltraBC, BCC)",
+                text: "Prevent cheat mod buttons & bypasses",
                 x: 100,
                 y: 300,
                 width: 950,
@@ -9066,7 +9066,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
                 }
               });
               this.createText({
-                text: "Extra protection on top of automatic lock reapplying (reapply always stays enabled). Blocks unauthorized release, unlock, item-removal, item-replacement, outfit-override, and force-leave bypasses from external cheat mods (such as UltraBC and BCC) \u2014 both on yourself and on other players \u2014 while keeping official Bondage Club safewords and keyholders working normally.",
+                text: "Extra protection on top of automatic lock reapplying (reapply always stays enabled). Blocks unauthorized release, unlock, item-swap, outfit-override, and force-leave bypasses from external mods while keeping official safewords and keyholders working normally.",
                 x: 100,
                 y: 400,
                 width: 950,
@@ -13044,7 +13044,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
       items: [
         "Fixed a crash when using Remote Control (/connect) in current Bondage Club versions (R134+) and improved Remote Control menu stability.",
         "Fixed an issue where outfits with many Devious Padlocks (e.g. BCX item imports) failed to sync properly by drastically reducing room sync payload size.",
-        "Strengthened anti-cheat protection against external cheat mods (such as BCC and UltraBC), covering direct packet bypasses, silent tampering, and unauthorized attempts to free other players.",
+        "Strengthened anti-cheat protection against external mods, covering direct packet bypasses, silent tampering, and unauthorized attempts to free other players.",
         "Expanded the blocked cheat command list and clarified in the Advanced tab that automatic lock reapplying always stays enabled.",
         "Added a subtle golden Devious Padlock badge above DOGS users in chat rooms (positioned cleanly below BCX with a version tooltip on hover, toggleable in the DOGS main menu)."
       ]
