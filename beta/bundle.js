@@ -9872,75 +9872,94 @@ One of mods you are using is using an old version of SDK. It will work for now b
     }
   }
   var goldenDogsBadgeCanvas = null;
+  var goldenDogsBadgeFallbackImg = null;
   var isBuildingGoldenDogsBadge = false;
+  var handledByPrimaryOverlayHook = false;
   function getGoldenDogsRoomBadge() {
     if (goldenDogsBadgeCanvas) return goldenDogsBadgeCanvas;
+    if (goldenDogsBadgeFallbackImg) return goldenDogsBadgeFallbackImg;
     if (isBuildingGoldenDogsBadge) return null;
     isBuildingGoldenDogsBadge = true;
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.onload = () => {
-      try {
-        const size = 64;
-        const pad = 6;
-        const drawSize = size - pad * 2;
-        const tmp = document.createElement("canvas");
-        tmp.width = size;
-        tmp.height = size;
-        const tmpCtx = tmp.getContext("2d");
-        if (!tmpCtx) return;
-        tmpCtx.filter = "grayscale(1) contrast(1.08) brightness(1.08)";
-        tmpCtx.drawImage(img, pad, pad, drawSize, drawSize);
-        tmpCtx.filter = "none";
-        const grad = tmpCtx.createLinearGradient(0, pad, size, size - pad);
-        grad.addColorStop(0, "#ebd79b");
-        grad.addColorStop(0.5, "#c9a354");
-        grad.addColorStop(1, "#987431");
-        tmpCtx.globalCompositeOperation = "source-atop";
-        tmpCtx.globalAlpha = 0.52;
-        tmpCtx.fillStyle = grad;
-        tmpCtx.fillRect(0, 0, size, size);
-        tmpCtx.globalCompositeOperation = "color";
-        tmpCtx.globalAlpha = 0.9;
-        tmpCtx.fillStyle = grad;
-        tmpCtx.fillRect(0, 0, size, size);
-        tmpCtx.globalCompositeOperation = "destination-in";
-        tmpCtx.globalAlpha = 1;
-        tmpCtx.drawImage(img, pad, pad, drawSize, drawSize);
-        const finalCanvas = document.createElement("canvas");
-        finalCanvas.width = size;
-        finalCanvas.height = size;
-        const finalCtx = finalCanvas.getContext("2d");
-        if (!finalCtx) return;
-        finalCtx.save();
-        finalCtx.shadowColor = "rgba(0, 0, 0, 0.72)";
-        finalCtx.shadowBlur = 4;
-        finalCtx.shadowOffsetX = 0;
-        finalCtx.shadowOffsetY = 1;
-        finalCtx.drawImage(tmp, 0, 0);
-        finalCtx.restore();
-        goldenDogsBadgeCanvas = finalCanvas;
-      } catch (error) {
-        logger.warn("Failed to build golden DOGS room badge:", error);
+    const loadImage = (useCors) => {
+      const img = new Image();
+      if (useCors && !devious_padlock_default.startsWith("data:")) {
+        img.crossOrigin = "anonymous";
       }
+      img.onload = () => {
+        try {
+          const size = 64;
+          const pad = 6;
+          const drawSize = size - pad * 2;
+          const tmp = document.createElement("canvas");
+          tmp.width = size;
+          tmp.height = size;
+          const tmpCtx = tmp.getContext("2d");
+          if (!tmpCtx) {
+            goldenDogsBadgeFallbackImg = img;
+            return;
+          }
+          tmpCtx.filter = "grayscale(1) contrast(1.08) brightness(1.08)";
+          tmpCtx.drawImage(img, pad, pad, drawSize, drawSize);
+          tmpCtx.filter = "none";
+          const grad = tmpCtx.createLinearGradient(0, pad, size, size - pad);
+          grad.addColorStop(0, "#ebd79b");
+          grad.addColorStop(0.5, "#c9a354");
+          grad.addColorStop(1, "#987431");
+          tmpCtx.globalCompositeOperation = "source-atop";
+          tmpCtx.globalAlpha = 0.52;
+          tmpCtx.fillStyle = grad;
+          tmpCtx.fillRect(0, 0, size, size);
+          tmpCtx.globalCompositeOperation = "color";
+          tmpCtx.globalAlpha = 0.9;
+          tmpCtx.fillStyle = grad;
+          tmpCtx.fillRect(0, 0, size, size);
+          tmpCtx.globalCompositeOperation = "destination-in";
+          tmpCtx.globalAlpha = 1;
+          tmpCtx.drawImage(img, pad, pad, drawSize, drawSize);
+          const finalCanvas = document.createElement("canvas");
+          finalCanvas.width = size;
+          finalCanvas.height = size;
+          const finalCtx = finalCanvas.getContext("2d");
+          if (!finalCtx) {
+            goldenDogsBadgeFallbackImg = img;
+            return;
+          }
+          finalCtx.save();
+          finalCtx.shadowColor = "rgba(0, 0, 0, 0.72)";
+          finalCtx.shadowBlur = 4;
+          finalCtx.shadowOffsetX = 0;
+          finalCtx.shadowOffsetY = 1;
+          finalCtx.drawImage(tmp, 0, 0);
+          finalCtx.restore();
+          goldenDogsBadgeCanvas = finalCanvas;
+        } catch (error) {
+          logger.warn("Failed to tint golden DOGS room badge, using base icon:", error);
+          goldenDogsBadgeFallbackImg = img;
+        }
+      };
+      img.onerror = () => {
+        if (useCors && !devious_padlock_default.startsWith("data:")) {
+          loadImage(false);
+        } else {
+          isBuildingGoldenDogsBadge = false;
+        }
+      };
+      img.src = devious_padlock_default;
     };
-    img.onerror = () => {
-      isBuildingGoldenDogsBadge = false;
-    };
-    img.src = devious_padlock_default;
+    loadImage(true);
     return null;
   }
   function drawDogsRoomIndicator(C, CharX, CharY, Zoom) {
-    if (!C || modStorage?.misc?.showRoomIndicator === false) return;
+    if (!C || typeof C.IsPlayer !== "function" || modStorage?.misc?.showRoomIndicator === false) return;
     const hideIconState = window.ChatRoomHideIconState;
     if (typeof hideIconState === "number" && hideIconState !== 0) return;
     const dogsData = C.IsPlayer() ? modStorage : C.DOGS;
     if (!dogsData) return;
     const badge = getGoldenDogsRoomBadge();
     if (!badge) return;
-    const iconSize = 38 * Zoom;
-    const iconX = CharX + 116 * Zoom;
-    const iconY = CharY + 72 * Zoom;
+    const iconSize = 40 * Zoom;
+    const iconX = CharX + 114 * Zoom;
+    const iconY = CharY + 66 * Zoom;
     const isHovered = typeof MouseIn === "function" && MouseIn(iconX, iconY, iconSize, iconSize);
     MainCanvas.save();
     MainCanvas.globalAlpha = isHovered ? 1 : 0.84;
@@ -11791,11 +11810,29 @@ One of mods you are using is using an old version of SDK. It will work for now b
       }
       return next(args);
     });
+    const tryDrawFromOverlayArgs = (args, isPrimary) => {
+      const [C, CharX, CharY, Zoom] = args;
+      if (C && typeof C === "object" && typeof C.IsPlayer === "function" && typeof CharX === "number" && typeof CharY === "number" && typeof Zoom === "number") {
+        if (isPrimary) handledByPrimaryOverlayHook = true;
+        drawDogsRoomIndicator(C, CharX, CharY, Zoom);
+      }
+    };
+    safeHookOptional("ChatRoomCharacterViewDrawOverlay", HookPriority.OBSERVE, (args, next) => {
+      const ret = next(args);
+      tryDrawFromOverlayArgs(args, true);
+      return ret;
+    });
+    safeHookOptional("ChatRoomDrawCharacterStatusIcons", HookPriority.OBSERVE, (args, next) => {
+      const ret = next(args);
+      if (!handledByPrimaryOverlayHook) {
+        tryDrawFromOverlayArgs(args, false);
+      }
+      return ret;
+    });
     safeHookOptional("ChatRoomDrawCharacterOverlay", HookPriority.OBSERVE, (args, next) => {
       const ret = next(args);
-      const [C, CharX, CharY, Zoom] = args;
-      if (C && typeof CharX === "number" && typeof CharY === "number" && typeof Zoom === "number") {
-        drawDogsRoomIndicator(C, CharX, CharY, Zoom);
+      if (!handledByPrimaryOverlayHook) {
+        tryDrawFromOverlayArgs(args, false);
       }
       return ret;
     });
