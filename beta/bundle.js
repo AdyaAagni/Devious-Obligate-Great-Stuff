@@ -9336,6 +9336,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
   var remoteControlIsInteracting = false;
   var setRemoteControlIsInteracting = (value) => remoteControlIsInteracting = value;
   var remoteControlControllers = [];
+  var isSendingRemoteControlUpdate = false;
   var RemoteConnectMinimumRole = /* @__PURE__ */ ((RemoteConnectMinimumRole2) => {
     RemoteConnectMinimumRole2[RemoteConnectMinimumRole2["FRIEND"] = 0] = "FRIEND";
     RemoteConnectMinimumRole2[RemoteConnectMinimumRole2["WHITELIST"] = 1] = "WHITELIST";
@@ -9356,6 +9357,21 @@ One of mods you are using is using an old version of SDK. It will work for now b
     }
     return Player.FriendList.includes(targetId);
   }
+  function resolveSafeOnlineId(memberNumber, preferredId) {
+    if (typeof preferredId === "string" && preferredId.trim() !== "") {
+      return preferredId;
+    }
+    if (typeof preferredId === "number" && Number.isFinite(preferredId)) {
+      return String(preferredId);
+    }
+    if (Array.isArray(ChatRoomCharacter)) {
+      const roomChar = ChatRoomCharacter.find((ch) => ch.MemberNumber === memberNumber);
+      if (roomChar && typeof roomChar.OnlineID === "string" && roomChar.OnlineID.trim() !== "") {
+        return roomChar.OnlineID;
+      }
+    }
+    return `DOGS_RC_${memberNumber}`;
+  }
   function loadRemoteControl() {
     messagesManager.onRequest("remoteControlConnect", (data, sender, senderName) => {
       const senderNumber = typeof sender === "number" ? sender : sender.MemberNumber;
@@ -9373,10 +9389,10 @@ One of mods you are using is using an old version of SDK. It will work for now b
         remoteControlControllers.push(senderNumber);
       }
       messagesManager.sendLocal(`<b>${senderName} (${senderNumber})</b> remotely connected to you.`);
-      const pb = ServerPackItemPermissions(Player.PermissionItems);
+      const pb = typeof ServerPackItemPermissions === "function" ? ServerPackItemPermissions(Player.PermissionItems) : { BlockItems: {}, LimitedItems: {} };
       return {
         bundle: {
-          ID: Player.OnlineID,
+          ID: resolveSafeOnlineId(Player.MemberNumber, Player.OnlineID),
           Name: Player.Name,
           ActivePose: Player.ActivePose,
           ArousalSettings: Player.ArousalSettings,
@@ -9401,14 +9417,14 @@ One of mods you are using is using an old version of SDK. It will work for now b
           Ownership: Player.Ownership,
           Reputation: Player.Reputation,
           Title: Player.Title,
-          WhiteList: [],
+          WhiteList: Player.WhiteList.includes(senderNumber) ? [senderNumber] : [],
           Appearance: ServerAppearanceBundle(Player.Appearance)
         }
       };
     });
     messagesManager.onRequest("remoteControlUpdate", (data, sender, senderName) => {
       const senderNumber = typeof sender === "number" ? sender : sender.MemberNumber;
-      if (!hasPermissionForRemoteControl(senderNumber) || !remoteControlControllers.includes(senderNumber) || !data.bundle) {
+      if (!hasPermissionForRemoteControl(senderNumber) || !remoteControlControllers.includes(senderNumber) || !data?.bundle) {
         return {
           wasChanged: false
         };
@@ -9424,14 +9440,17 @@ One of mods you are using is using an old version of SDK. It will work for now b
       if (modStorage.remoteControl.notifyOthers ?? true) {
         messagesManager.sendAction(`${getNickname(Player)}'s appearance was remotely changed`);
       }
-      remoteControlControllers.splice(remoteControlControllers.indexOf(senderNumber), 1);
+      const controllerIndex = remoteControlControllers.indexOf(senderNumber);
+      if (controllerIndex !== -1) {
+        remoteControlControllers.splice(controllerIndex, 1);
+      }
       return {
         wasChanged: true
       };
     });
     hookFunction("DialogMenuButtonBuild", HookPriority.ADD_BEHAVIOR, (args, next) => {
       next(args);
-      if (remoteControlIsInteracting) {
+      if (remoteControlIsInteracting && Array.isArray(DialogMenuButton)) {
         DialogMenuButton = DialogMenuButton.filter((btn) => btn !== "Activity");
       }
     });
@@ -9443,38 +9462,56 @@ One of mods you are using is using an old version of SDK. It will work for now b
     });
     hookFunction("DialogMenuBack", HookPriority.ADD_BEHAVIOR, async (args, next) => {
       const C = CurrentCharacter;
-      if (remoteControlIsInteracting) {
+      if (remoteControlIsInteracting && C) {
+        if (DialogFocusItem) {
+          return next(args);
+        }
+        if (isSendingRemoteControlUpdate) return;
+        isSendingRemoteControlUpdate = true;
         const toastId = toastsManager.spinner({
           title: "Updating appearance...",
           message: `Member number: ${C.MemberNumber}`
         });
-        const response = await messagesManager.sendRequest({
-          type: "beep",
-          message: "remoteControlUpdate",
-          data: {
-            bundle: ServerAppearanceBundle(C.Appearance)
-          },
-          target: C.MemberNumber
-        });
-        toastsManager.removeSpinner(toastId);
-        setRemoteControlIsInteracting(false);
-        DialogLeave();
-        if (response.isError) {
-          return toastsManager.error({
-            message: "Your changes weren't applied",
-            duration: 5e3
+        try {
+          const response = await messagesManager.sendRequest({
+            type: "beep",
+            message: "remoteControlUpdate",
+            data: {
+              bundle: ServerAppearanceBundle(C.Appearance)
+            },
+            target: C.MemberNumber
           });
-        }
-        if (response.data?.wasChanged) {
-          toastsManager.success({
-            message: "Your changes were applied",
-            duration: 5e3
-          });
-        } else {
+          toastsManager.removeSpinner(toastId);
+          setRemoteControlIsInteracting(false);
+          DialogLeave();
+          if (response.isError) {
+            return toastsManager.error({
+              message: "Your changes weren't applied",
+              duration: 5e3
+            });
+          }
+          if (response.data?.wasChanged) {
+            toastsManager.success({
+              message: "Your changes were applied",
+              duration: 5e3
+            });
+          } else {
+            toastsManager.error({
+              message: "Your changes weren't applied",
+              duration: 5e3
+            });
+          }
+        } catch (error) {
+          logger.error("Failed to send remoteControlUpdate:", error);
+          toastsManager.removeSpinner(toastId);
+          setRemoteControlIsInteracting(false);
+          DialogLeave();
           toastsManager.error({
             message: "Your changes weren't applied",
             duration: 5e3
           });
+        } finally {
+          isSendingRemoteControlUpdate = false;
         }
         return;
       }
@@ -9492,11 +9529,18 @@ One of mods you are using is using an old version of SDK. It will work for now b
       Tag: "connect",
       Description: "Remotely connect to target player using DOGS remote control",
       Action: async (argumentsString, message, args) => {
-        const targetNumber = parseInt(args[0]);
+        const targetNumber = parseInt(args[0], 10);
         if (!targetNumber) {
           return messagesManager.sendLocal(
             `Example: /connect <member number>`
           );
+        }
+        if (targetNumber === Player.MemberNumber) {
+          return toastsManager.error({
+            title: "Invalid target",
+            message: "You cannot remotely connect to yourself.",
+            duration: 4e3
+          });
         }
         const toastId = toastsManager.spinner({
           title: "Connecting...",
@@ -9525,12 +9569,29 @@ One of mods you are using is using an old version of SDK. It will work for now b
         if (!response.data?.bundle) return;
         if (!ServerPlayerIsInChatRoom()) return;
         if (CurrentScreen !== "ChatRoom") CommonSetScreen("Online", "ChatRoom");
-        const C = CharacterLoadOnline(response.data.bundle, targetNumber);
-        setRemoteControlIsInteracting(true);
-        ChatRoomFocusCharacter(C);
-        if (!C.AllowItem) C.AllowItem = true;
-        DialogChangeMode("items");
-        DialogChangeFocusToGroup(C, "ItemArms");
+        try {
+          const safeBundle = {
+            ...response.data.bundle,
+            ID: resolveSafeOnlineId(targetNumber, response.data.bundle.ID),
+            MemberNumber: response.data.bundle.MemberNumber ?? targetNumber,
+            AssetFamily: response.data.bundle.AssetFamily ?? "Female3DCG",
+            Appearance: Array.isArray(response.data.bundle.Appearance) ? response.data.bundle.Appearance : []
+          };
+          const C = CharacterLoadOnline(safeBundle, targetNumber);
+          setRemoteControlIsInteracting(true);
+          ChatRoomFocusCharacter(C);
+          if (!C.AllowItem) C.AllowItem = true;
+          DialogChangeMode("items");
+          DialogChangeFocusToGroup(C, "ItemArms");
+        } catch (error) {
+          setRemoteControlIsInteracting(false);
+          logger.error("Failed to open remote control character dialog:", error);
+          toastsManager.error({
+            title: "Remote control failed",
+            message: "Could not open target character menu. Check browser console for details.",
+            duration: 6e3
+          });
+        }
       }
     });
   }
