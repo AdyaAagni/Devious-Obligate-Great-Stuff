@@ -9872,6 +9872,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
     }
   }
   var goldenDogsBadgeCanvas = null;
+  var outdatedDogsBadgeCanvas = null;
   var goldenDogsBadgeFallbackImg = null;
   var isBuildingGoldenDogsBadge = false;
   var handledByPrimaryOverlayHook = false;
@@ -9909,8 +9910,63 @@ One of mods you are using is using an old version of SDK. It will work for now b
     window.addEventListener("mousedown", handleBadgeTap, true);
     window.addEventListener("click", handleBadgeTap, true);
   }
-  function getGoldenDogsRoomBadge() {
-    if (goldenDogsBadgeCanvas) return goldenDogsBadgeCanvas;
+  function renderTintedDogsBadgeCanvas(img, stops) {
+    const size = 64;
+    const pad = 6;
+    const drawSize = size - pad * 2;
+    const tmp = document.createElement("canvas");
+    tmp.width = size;
+    tmp.height = size;
+    const tmpCtx = tmp.getContext("2d");
+    if (!tmpCtx) return null;
+    tmpCtx.filter = "grayscale(1) contrast(1.08) brightness(1.08)";
+    tmpCtx.drawImage(img, pad, pad, drawSize, drawSize);
+    tmpCtx.filter = "none";
+    const grad = tmpCtx.createLinearGradient(0, pad, size, size - pad);
+    grad.addColorStop(0, stops[0]);
+    grad.addColorStop(0.5, stops[1]);
+    grad.addColorStop(1, stops[2]);
+    tmpCtx.globalCompositeOperation = "source-atop";
+    tmpCtx.globalAlpha = 0.52;
+    tmpCtx.fillStyle = grad;
+    tmpCtx.fillRect(0, 0, size, size);
+    tmpCtx.globalCompositeOperation = "color";
+    tmpCtx.globalAlpha = 0.9;
+    tmpCtx.fillStyle = grad;
+    tmpCtx.fillRect(0, 0, size, size);
+    tmpCtx.globalCompositeOperation = "destination-in";
+    tmpCtx.globalAlpha = 1;
+    tmpCtx.drawImage(img, pad, pad, drawSize, drawSize);
+    const finalCanvas = document.createElement("canvas");
+    finalCanvas.width = size;
+    finalCanvas.height = size;
+    const finalCtx = finalCanvas.getContext("2d");
+    if (!finalCtx) return null;
+    finalCtx.save();
+    finalCtx.shadowColor = "rgba(0, 0, 0, 0.72)";
+    finalCtx.shadowBlur = 4;
+    finalCtx.shadowOffsetX = 0;
+    finalCtx.shadowOffsetY = 1;
+    finalCtx.drawImage(tmp, 0, 0);
+    finalCtx.restore();
+    return finalCanvas;
+  }
+  function isOutdatedDogsVersion(version2) {
+    if (typeof version2 !== "string") return true;
+    const trimmed = version2.trim();
+    if (!trimmed) return true;
+    if (/^\d+\.\d+/.test(trimmed)) return true;
+    const match = /^experimental\s+(\d+)\.(\d+)/i.exec(trimmed);
+    if (!match) return true;
+    const major = Number.parseInt(match[1], 10);
+    const minor = Number.parseInt(match[2], 10);
+    if (major < 1) return true;
+    if (major === 1 && minor < 2) return true;
+    return false;
+  }
+  function getDogsRoomBadge(isOutdated) {
+    if (isOutdated && outdatedDogsBadgeCanvas) return outdatedDogsBadgeCanvas;
+    if (!isOutdated && goldenDogsBadgeCanvas) return goldenDogsBadgeCanvas;
     if (goldenDogsBadgeFallbackImg) return goldenDogsBadgeFallbackImg;
     if (isBuildingGoldenDogsBadge) return null;
     isBuildingGoldenDogsBadge = true;
@@ -9921,53 +9977,16 @@ One of mods you are using is using an old version of SDK. It will work for now b
       }
       img.onload = () => {
         try {
-          const size = 64;
-          const pad = 6;
-          const drawSize = size - pad * 2;
-          const tmp = document.createElement("canvas");
-          tmp.width = size;
-          tmp.height = size;
-          const tmpCtx = tmp.getContext("2d");
-          if (!tmpCtx) {
+          const goldCanvas = renderTintedDogsBadgeCanvas(img, ["#ebd79b", "#c9a354", "#987431"]);
+          const redCanvas = renderTintedDogsBadgeCanvas(img, ["#f5a3a3", "#d64545", "#942222"]);
+          if (!goldCanvas || !redCanvas) {
             goldenDogsBadgeFallbackImg = img;
             return;
           }
-          tmpCtx.filter = "grayscale(1) contrast(1.08) brightness(1.08)";
-          tmpCtx.drawImage(img, pad, pad, drawSize, drawSize);
-          tmpCtx.filter = "none";
-          const grad = tmpCtx.createLinearGradient(0, pad, size, size - pad);
-          grad.addColorStop(0, "#ebd79b");
-          grad.addColorStop(0.5, "#c9a354");
-          grad.addColorStop(1, "#987431");
-          tmpCtx.globalCompositeOperation = "source-atop";
-          tmpCtx.globalAlpha = 0.52;
-          tmpCtx.fillStyle = grad;
-          tmpCtx.fillRect(0, 0, size, size);
-          tmpCtx.globalCompositeOperation = "color";
-          tmpCtx.globalAlpha = 0.9;
-          tmpCtx.fillStyle = grad;
-          tmpCtx.fillRect(0, 0, size, size);
-          tmpCtx.globalCompositeOperation = "destination-in";
-          tmpCtx.globalAlpha = 1;
-          tmpCtx.drawImage(img, pad, pad, drawSize, drawSize);
-          const finalCanvas = document.createElement("canvas");
-          finalCanvas.width = size;
-          finalCanvas.height = size;
-          const finalCtx = finalCanvas.getContext("2d");
-          if (!finalCtx) {
-            goldenDogsBadgeFallbackImg = img;
-            return;
-          }
-          finalCtx.save();
-          finalCtx.shadowColor = "rgba(0, 0, 0, 0.72)";
-          finalCtx.shadowBlur = 4;
-          finalCtx.shadowOffsetX = 0;
-          finalCtx.shadowOffsetY = 1;
-          finalCtx.drawImage(tmp, 0, 0);
-          finalCtx.restore();
-          goldenDogsBadgeCanvas = finalCanvas;
+          goldenDogsBadgeCanvas = goldCanvas;
+          outdatedDogsBadgeCanvas = redCanvas;
         } catch (error) {
-          logger.warn("Failed to tint golden DOGS room badge, using base icon:", error);
+          logger.warn("Failed to tint DOGS room badge, using base icon:", error);
           goldenDogsBadgeFallbackImg = img;
         }
       };
@@ -9989,7 +10008,9 @@ One of mods you are using is using an old version of SDK. It will work for now b
     if (typeof hideIconState === "number" && hideIconState !== 0) return;
     const dogsData = C.IsPlayer() ? modStorage : C.DOGS;
     if (!dogsData) return;
-    const badge = getGoldenDogsRoomBadge();
+    const rawVersion = C.IsPlayer() ? MOD_DATA.version || modStorage.version || "Active" : dogsData.version;
+    const isOutdated = !C.IsPlayer() && isOutdatedDogsVersion(rawVersion);
+    const badge = getDogsRoomBadge(isOutdated);
     if (!badge) return;
     const iconSize = 40 * Zoom;
     const iconX = CharX + 114 * Zoom;
@@ -10010,8 +10031,8 @@ One of mods you are using is using an old version of SDK. It will work for now b
     MainCanvas.drawImage(badge, iconX, iconY, iconSize, iconSize);
     MainCanvas.restore();
     if (showTooltip) {
-      const versionText = C.IsPlayer() ? MOD_DATA.version || modStorage.version || "Active" : dogsData.version || "Active";
-      const label = `DOGS \u2022 ${versionText}`;
+      const versionText = typeof rawVersion === "string" && rawVersion.trim() !== "" ? rawVersion : "Unknown";
+      const label = isOutdated ? `DOGS \u2022 ${versionText} (outdated)` : `DOGS \u2022 ${versionText}`;
       MainCanvas.save();
       const fontSize = Math.max(13, Math.round(18 * Zoom));
       MainCanvas.font = `${fontSize}px ${CommonGetFontName()}`;
@@ -10021,8 +10042,8 @@ One of mods you are using is using an old version of SDK. It will work for now b
       const boxWidth = textWidth + boxPadX * 2;
       const boxX = Math.max(8, Math.min(2e3 - boxWidth - 8, iconX + iconSize / 2 - boxWidth / 2));
       const boxY = Math.max(8, iconY - boxHeight - 6);
-      MainCanvas.fillStyle = "rgba(18, 16, 14, 0.88)";
-      MainCanvas.strokeStyle = "rgba(212, 175, 95, 0.85)";
+      MainCanvas.fillStyle = isOutdated ? "rgba(28, 12, 12, 0.90)" : "rgba(18, 16, 14, 0.88)";
+      MainCanvas.strokeStyle = isOutdated ? "rgba(220, 76, 76, 0.9)" : "rgba(212, 175, 95, 0.85)";
       MainCanvas.lineWidth = 1.5;
       const radius = 6;
       MainCanvas.beginPath();
@@ -10038,7 +10059,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
       MainCanvas.closePath();
       MainCanvas.fill();
       MainCanvas.stroke();
-      MainCanvas.fillStyle = "#f2dfb0";
+      MainCanvas.fillStyle = isOutdated ? "#fecaca" : "#f2dfb0";
       MainCanvas.textAlign = "center";
       MainCanvas.textBaseline = "middle";
       MainCanvas.fillText(label, boxX + boxWidth / 2, boxY + boxHeight / 2 + 1);
