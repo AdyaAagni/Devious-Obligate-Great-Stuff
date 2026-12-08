@@ -428,6 +428,70 @@ function hasStrippedProtectedLockInBundle(
 	return false;
 }
 
+function resolveCharacterFromUpdatePayload(data: Record<string, unknown>): Character | null {
+	if (typeof data.MemberNumber === "number") {
+		if (data.MemberNumber === Player.MemberNumber) return Player;
+		return getPlayer(data.MemberNumber) ?? null;
+	}
+	if (typeof data.ID === "string" && data.ID !== "") {
+		if (Player.OnlineID && data.ID === Player.OnlineID) return Player;
+		if (Array.isArray(ChatRoomCharacter)) {
+			const found = ChatRoomCharacter.find((c) => c.OnlineID === data.ID);
+			if (found) return found;
+		}
+	}
+	return null;
+}
+
+function hasStrippedProtectedLockInAppearance(target: Character): boolean {
+	const itemGroups = target.IsPlayer()
+		? modStorage.deviousPadlock?.itemGroups
+		: target.DOGS?.deviousPadlock?.itemGroups;
+	if (!itemGroups) return false;
+
+	for (const rawGroup of Object.keys(itemGroups)) {
+		const groupName = rawGroup as AssetGroupItemName;
+		if (!isGroupProtectedFromCheatButtons(groupName, target)) continue;
+		const settings = getPadlockSettings(target, groupName);
+		if (!settings) continue;
+		const currentItem = InventoryGet(target, groupName);
+		const lockMissing =
+			!currentItem ||
+			currentItem.Asset?.Name !== settings.item.name ||
+			!currentItem.Property?.LockedBy;
+		if (lockMissing) {
+			return true;
+		}
+	}
+	return false;
+}
+
+function hasStrippedProtectedLockInBundle(
+	target: Character,
+	bundle: Array<{ Group?: string; Name?: string; Property?: ItemPropertiesMinimized }>
+): boolean {
+	const itemGroups = target.IsPlayer()
+		? modStorage.deviousPadlock?.itemGroups
+		: target.DOGS?.deviousPadlock?.itemGroups;
+	if (!itemGroups) return false;
+
+	for (const rawGroup of Object.keys(itemGroups)) {
+		const groupName = rawGroup as AssetGroupItemName;
+		if (!isGroupProtectedFromCheatButtons(groupName, target)) continue;
+		const settings = getPadlockSettings(target, groupName);
+		if (!settings) continue;
+		const bundledItem = bundle.find((entry) => entry?.Group === groupName);
+		const lockMissing =
+			!bundledItem ||
+			bundledItem.Name !== settings.item.name ||
+			!bundledItem.Property?.LockedBy;
+		if (lockMissing) {
+			return true;
+		}
+	}
+	return false;
+}
+
 function safeHookOptional(
 	fnName: string,
 	priority: HookPriority,
@@ -2601,7 +2665,7 @@ export async function loadDeviousPadlock(): Promise<void> {
 				}
 			}
 		} catch (error) {
-			logger.warn("Failed to rewrite DeviousPadlock chat action:", error);
+			logger.warn("Failed to inspect/rewrite outgoing ServerSend packet:", error);
 		}
 		return next(args);
 	});
