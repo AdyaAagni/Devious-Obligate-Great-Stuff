@@ -118,6 +118,18 @@ let hasInstalledTrustedClickTracker = false;
 const pendingRemoteDeviousPadlocks = new Map<AssetGroupItemName, { ownerId: number; expiresAt: number }>();
 const missingProtectedLockSince = new Map<AssetGroupItemName, number>();
 
+/**
+ * Marks internal DOGS unlock/restore operations so our cheat-button blocker never blocks DOGS itself.
+ */
+export function runDogsInternalAction<T>(fn: () => T): T {
+	dogsInternalActionDepth++;
+	try {
+		return fn();
+	} finally {
+		dogsInternalActionDepth--;
+	}
+}
+
 let goldenDogsBadgeCanvas: HTMLCanvasElement | null = null;
 let isBuildingGoldenDogsBadge = false;
 
@@ -242,12 +254,18 @@ function drawDogsRoomIndicator(C: Character, CharX: number, CharY: number, Zoom:
 		MainCanvas.fillStyle = "rgba(18, 16, 14, 0.88)";
 		MainCanvas.strokeStyle = "rgba(212, 175, 95, 0.85)";
 		MainCanvas.lineWidth = 1.5;
+		const radius = 6;
 		MainCanvas.beginPath();
-		if (typeof MainCanvas.roundRect === "function") {
-			MainCanvas.roundRect(boxX, boxY, boxWidth, boxHeight, 6);
-		} else {
-			MainCanvas.rect(boxX, boxY, boxWidth, boxHeight);
-		}
+		MainCanvas.moveTo(boxX + radius, boxY);
+		MainCanvas.lineTo(boxX + boxWidth - radius, boxY);
+		MainCanvas.quadraticCurveTo(boxX + boxWidth, boxY, boxX + boxWidth, boxY + radius);
+		MainCanvas.lineTo(boxX + boxWidth, boxY + boxHeight - radius);
+		MainCanvas.quadraticCurveTo(boxX + boxWidth, boxY + boxHeight, boxX + boxWidth - radius, boxY + boxHeight);
+		MainCanvas.lineTo(boxX + radius, boxY + boxHeight);
+		MainCanvas.quadraticCurveTo(boxX, boxY + boxHeight, boxX, boxY + boxHeight - radius);
+		MainCanvas.lineTo(boxX, boxY + radius);
+		MainCanvas.quadraticCurveTo(boxX, boxY, boxX + radius, boxY);
+		MainCanvas.closePath();
 		MainCanvas.fill();
 		MainCanvas.stroke();
 
@@ -2558,6 +2576,16 @@ export async function loadDeviousPadlock(): Promise<void> {
 				if (modified) {
 					(args as unknown[])[1] = {
 						...chatData,
+						Dictionary: nextDictionary
+					};
+				}
+			}
+		} catch (error) {
+			logger.warn("Failed to rewrite DeviousPadlock chat action:", error);
+		}
+		return next(args);
+	});
+
 	// Draw the subtle golden DOGS indicator icon above DOGS users in chat rooms
 	safeHookOptional("ChatRoomDrawCharacterOverlay", HookPriority.OBSERVE, (args, next) => {
 		const ret = next(args);
