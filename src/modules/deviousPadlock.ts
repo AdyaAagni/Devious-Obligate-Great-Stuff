@@ -1,5 +1,5 @@
 import { ModStorage, modStorage, SavedItem, syncStorage } from "./storage";
-import { colorsEqual, getNickname, getPlayer, waitFor } from "zois-core";
+import { colorsEqual, getNickname, getPlayer, MOD_DATA, waitFor } from "zois-core";
 import { hookFunction, HookPriority } from "zois-core/mod-sdk";
 import { messagesManager } from "zois-core/messaging";
 import { getCurrentSubscreen, setSubscreen } from "zois-core/ui";
@@ -118,15 +118,144 @@ let hasInstalledTrustedClickTracker = false;
 const pendingRemoteDeviousPadlocks = new Map<AssetGroupItemName, { ownerId: number; expiresAt: number }>();
 const missingProtectedLockSince = new Map<AssetGroupItemName, number>();
 
+let goldenDogsBadgeCanvas: HTMLCanvasElement | null = null;
+let isBuildingGoldenDogsBadge = false;
+
 /**
- * Marks internal DOGS unlock/restore operations so our cheat-button blocker never blocks DOGS itself.
+ * Generates and caches a subtle matte-gold tinted version of the Devious Padlock icon
+ * so chatroom rendering stays crisp and has zero per-frame filter overhead.
  */
-export function runDogsInternalAction<T>(fn: () => T): T {
-	dogsInternalActionDepth++;
-	try {
-		return fn();
-	} finally {
-		dogsInternalActionDepth--;
+function getGoldenDogsRoomBadge(): HTMLCanvasElement | null {
+	if (goldenDogsBadgeCanvas) return goldenDogsBadgeCanvas;
+	if (isBuildingGoldenDogsBadge) return null;
+	isBuildingGoldenDogsBadge = true;
+
+	const img = new Image();
+	img.crossOrigin = "anonymous";
+	img.onload = () => {
+		try {
+			const size = 64;
+			const pad = 6;
+			const drawSize = size - pad * 2;
+
+			const tmp = document.createElement("canvas");
+			tmp.width = size;
+			tmp.height = size;
+			const tmpCtx = tmp.getContext("2d");
+			if (!tmpCtx) return;
+
+			// Base grayscale silhouette preserving all original shading and keyhole details
+			tmpCtx.filter = "grayscale(1) contrast(1.08) brightness(1.08)";
+			tmpCtx.drawImage(img, pad, pad, drawSize, drawSize);
+			tmpCtx.filter = "none";
+
+			// Subtle matte champagne-to-antique-gold gradient
+			const grad = tmpCtx.createLinearGradient(0, pad, size, size - pad);
+			grad.addColorStop(0, "#ebd79b");
+			grad.addColorStop(0.5, "#c9a354");
+			grad.addColorStop(1, "#987431");
+
+			// Lift shadows slightly into warm antique bronze and tint midtones/highlights into muted gold
+			tmpCtx.globalCompositeOperation = "source-atop";
+			tmpCtx.globalAlpha = 0.52;
+			tmpCtx.fillStyle = grad;
+			tmpCtx.fillRect(0, 0, size, size);
+
+			tmpCtx.globalCompositeOperation = "color";
+			tmpCtx.globalAlpha = 0.9;
+			tmpCtx.fillStyle = grad;
+			tmpCtx.fillRect(0, 0, size, size);
+
+			// Restore exact original transparency mask
+			tmpCtx.globalCompositeOperation = "destination-in";
+			tmpCtx.globalAlpha = 1;
+			tmpCtx.drawImage(img, pad, pad, drawSize, drawSize);
+
+			// Final cached canvas with a soft dark drop-shadow for readability on light and dark rooms
+			const finalCanvas = document.createElement("canvas");
+			finalCanvas.width = size;
+			finalCanvas.height = size;
+			const finalCtx = finalCanvas.getContext("2d");
+			if (!finalCtx) return;
+
+			finalCtx.save();
+			finalCtx.shadowColor = "rgba(0, 0, 0, 0.72)";
+			finalCtx.shadowBlur = 4;
+			finalCtx.shadowOffsetX = 0;
+			finalCtx.shadowOffsetY = 1;
+			finalCtx.drawImage(tmp, 0, 0);
+			finalCtx.restore();
+
+			goldenDogsBadgeCanvas = finalCanvas;
+		} catch (error) {
+			logger.warn("Failed to build golden DOGS room badge:", error);
+		}
+	};
+	img.onerror = () => {
+		isBuildingGoldenDogsBadge = false;
+	};
+	img.src = deviousPadlockImage;
+	return null;
+}
+
+/**
+ * Draws a subtle golden Devious Padlock indicator below the top-left BCX icon slot
+ * (mirroring ER's second-row position on the right) for any player running DOGS.
+ */
+function drawDogsRoomIndicator(C: Character, CharX: number, CharY: number, Zoom: number): void {
+	if (!C || modStorage?.misc?.showRoomIndicator === false) return;
+	const hideIconState = (window as unknown as { ChatRoomHideIconState?: number }).ChatRoomHideIconState;
+	if (typeof hideIconState === "number" && hideIconState !== 0) return;
+
+	const dogsData = C.IsPlayer() ? modStorage : C.DOGS;
+	if (!dogsData) return;
+
+	const badge = getGoldenDogsRoomBadge();
+	if (!badge) return;
+
+	const iconSize = 38 * Zoom;
+	const iconX = CharX + 116 * Zoom;
+	const iconY = CharY + 72 * Zoom;
+	const isHovered = typeof MouseIn === "function" && MouseIn(iconX, iconY, iconSize, iconSize);
+
+	MainCanvas.save();
+	MainCanvas.globalAlpha = isHovered ? 1.0 : 0.84;
+	MainCanvas.drawImage(badge, iconX, iconY, iconSize, iconSize);
+	MainCanvas.restore();
+
+	if (isHovered) {
+		const versionText = C.IsPlayer()
+			? (MOD_DATA.version || modStorage.version || "Active")
+			: (dogsData.version || "Active");
+		const label = `DOGS • ${versionText}`;
+
+		MainCanvas.save();
+		const fontSize = Math.max(13, Math.round(18 * Zoom));
+		MainCanvas.font = `${fontSize}px ${CommonGetFontName()}`;
+		const textWidth = MainCanvas.measureText(label).width;
+		const boxPadX = 10;
+		const boxHeight = fontSize + 10;
+		const boxWidth = textWidth + boxPadX * 2;
+		const boxX = Math.max(8, Math.min(2000 - boxWidth - 8, iconX + iconSize / 2 - boxWidth / 2));
+		const boxY = Math.max(8, iconY - boxHeight - 6);
+
+		MainCanvas.fillStyle = "rgba(18, 16, 14, 0.88)";
+		MainCanvas.strokeStyle = "rgba(212, 175, 95, 0.85)";
+		MainCanvas.lineWidth = 1.5;
+		MainCanvas.beginPath();
+		if (typeof MainCanvas.roundRect === "function") {
+			MainCanvas.roundRect(boxX, boxY, boxWidth, boxHeight, 6);
+		} else {
+			MainCanvas.rect(boxX, boxY, boxWidth, boxHeight);
+		}
+		MainCanvas.fill();
+		MainCanvas.stroke();
+
+		MainCanvas.fillStyle = "#f2dfb0";
+		MainCanvas.textAlign = "center";
+		MainCanvas.textBaseline = "middle";
+		MainCanvas.fillText(label, boxX + boxWidth / 2, boxY + boxHeight / 2 + 1);
+		MainCanvas.restore();
 	}
 }
 
@@ -2429,14 +2558,14 @@ export async function loadDeviousPadlock(): Promise<void> {
 				if (modified) {
 					(args as unknown[])[1] = {
 						...chatData,
-						Dictionary: nextDictionary
-					};
-				}
-			}
-		} catch (error) {
-			logger.warn("Failed to inspect/rewrite outgoing ServerSend packet:", error);
+	// Draw the subtle golden DOGS indicator icon above DOGS users in chat rooms
+	safeHookOptional("ChatRoomDrawCharacterOverlay", HookPriority.OBSERVE, (args, next) => {
+		const ret = next(args);
+		const [C, CharX, CharY, Zoom] = args as [Character, number, number, number];
+		if (C && typeof CharX === "number" && typeof CharY === "number" && typeof Zoom === "number") {
+			drawDogsRoomIndicator(C, CharX, CharY, Zoom);
 		}
-		return next(args);
+		return ret;
 	});
 
 	hookFunction("TextLoad", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
