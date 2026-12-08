@@ -5,7 +5,6 @@ import { RemoteConnectMinimumRole } from "./remoteControl";
 import { PutPadlockMinimumRole, KeyHolderMinimumRole, BasePadlock, DeviousPadlockSettings } from "./deviousPadlock";
 import { logger } from "zois-core/logging";
 
-
 export type SavedItem = {
     name: string
     color?: BCColor[]
@@ -20,6 +19,7 @@ export interface DeviousPadlockProfile {
     memberNumbers?: number[]
     note?: string
     preventCheatCommands?: boolean
+    preventCheatButtons?: boolean
     // Legacy field kept for storage migration support.
     blockedCommands?: string[]
     unlockTime?: string
@@ -51,7 +51,6 @@ export interface ModStorage {
     }
     version: string
 }
-
 
 export let modStorage: ModStorage;
 
@@ -112,6 +111,71 @@ function migrateLegacyPadlockConfig(config: Record<string, any>, withItemData = 
     }
 }
 
+/**
+ * Builds a lightweight, room-safe snapshot of modStorage for network broadcasting.
+ * Strips private profiles (which also prevents leaking plaintext profile combinations)
+ * and strips heavy local restore data (item.color, item.craft, item.property) that other
+ * players never need, preventing large BCX outfits with many locks from exceeding BC's
+ * hidden chat message size limit.
+ */
+function buildPublicSyncStorage(): ModStorage {
+    const publicItemGroups: Partial<Record<AssetGroupItemName, DeviousPadlockSettings>> = {};
+    const sourceGroups = modStorage?.deviousPadlock?.itemGroups ?? {};
+
+    for (const rawGroup of Object.keys(sourceGroups)) {
+        const groupName = rawGroup as AssetGroupItemName;
+        const entry = sourceGroups[groupName];
+        if (!entry || !entry.item?.name) continue;
+
+        const compactEntry: DeviousPadlockSettings = {
+            item: { name: entry.item.name },
+            owner: entry.owner
+        };
+
+        if (entry.lockTag) compactEntry.lockTag = entry.lockTag;
+        if (entry.baseLock) compactEntry.baseLock = entry.baseLock;
+        if (entry.minimumRole !== undefined) compactEntry.minimumRole = entry.minimumRole;
+        if (Array.isArray(entry.memberNumbers) && entry.memberNumbers.length > 0) {
+            compactEntry.memberNumbers = entry.memberNumbers;
+        }
+        if (entry.note) compactEntry.note = entry.note;
+        if (entry.preventCheatCommands) compactEntry.preventCheatCommands = true;
+        if (entry.preventCheatButtons) compactEntry.preventCheatButtons = true;
+        if (entry.unlockTime) compactEntry.unlockTime = entry.unlockTime;
+        if (entry.combination) compactEntry.combination = entry.combination;
+
+        publicItemGroups[groupName] = compactEntry;
+    }
+
+    return {
+        version: modStorage.version,
+        remoteControl: modStorage.remoteControl ?? {},
+        misc: {},
+        deviousPadlock: {
+            state: modStorage.deviousPadlock?.state,
+            putMinimumRole: modStorage.deviousPadlock?.putMinimumRole,
+            synced: modStorage.deviousPadlock?.synced,
+            itemGroups: publicItemGroups
+        }
+    };
+}
+
+function applyReceivedLockFlags(sender: Character, storage: ModStorage): void {
+    const itemGroups = storage?.deviousPadlock?.itemGroups;
+    if (!itemGroups || !Array.isArray(sender?.Appearance)) return;
+    for (const item of sender.Appearance) {
+        const groupName = item.Asset?.Group?.Name as AssetGroupItemName | undefined;
+        if (!groupName) continue;
+        const entry = itemGroups[groupName];
+        if (entry && entry.item?.name === item.Asset?.Name && item.Property?.LockedBy) {
+            item.Property.IsDeviousLock = true;
+            if (entry.lockTag) {
+                (item.Property as Record<string, unknown>).HonestLock = entry.lockTag;
+            }
+        }
+    }
+}
+
 export function initStorage(): void {
     const defaults = {
         remoteControl: {},
@@ -122,13 +186,13 @@ export function initStorage(): void {
 
     try {
         if (typeof Player.ExtensionSettings.DOGS === "string") {
-            const data = LZString.decompressFromBase64(Player.ExtensionSettings.DOGS)
+            const data = LZString.decompressFromBase64(Player.ExtensionSettings.DOGS);
             if (data) modStorage = JSON.parse(data);
         }
     } catch (error) {
         logger.error("Failed to initialize storage:", error);
     } finally {
-        modStorage ??= defaults
+        modStorage ??= defaults;
     }
 
     for (const key in defaults) {
@@ -137,23 +201,27 @@ export function initStorage(): void {
     }
 
     migrateModStorage();
-    messagesManager.sendPacket("syncStorage", {
-        storage: modStorage,
-    });
+    if (ServerPlayerIsInChatRoom()) {
+        messagesManager.sendPacket("syncStorage", {
+            storage: buildPublicSyncStorage(),
+        });
+    }
 
     messagesManager.onPacket("syncStorage", (data, sender) => {
+        if (!data?.storage || typeof data.storage !== "object") return;
         if (!sender.DOGS) {
             messagesManager.sendPacket("syncStorage", {
-                storage: modStorage
+                storage: buildPublicSyncStorage()
             }, sender.MemberNumber);
         }
         sender.DOGS = data.storage;
+        applyReceivedLockFlags(sender, data.storage);
     });
 
     hookFunction("ChatRoomSync", HookPriority.OBSERVE, (args, next) => {
         const ret = next(args);
         messagesManager.sendPacket("syncStorage", {
-            storage: modStorage,
+            storage: buildPublicSyncStorage(),
         });
         return ret;
     });
@@ -226,12 +294,13 @@ function migrateModStorage(): void {
     syncStorage();
 }
 
-
 export function syncStorage(): void {
     if (typeof modStorage !== "object") return;
     Player.ExtensionSettings.DOGS = LZString.compressToBase64(JSON.stringify(modStorage));
     ServerPlayerExtensionSettingsSync("DOGS");
-    messagesManager.sendPacket("syncStorage", {
-        storage: modStorage,
-    });
+    if (ServerPlayerIsInChatRoom()) {
+        messagesManager.sendPacket("syncStorage", {
+            storage: buildPublicSyncStorage(),
+        });
+    }
 }
