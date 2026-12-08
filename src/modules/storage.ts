@@ -47,7 +47,7 @@ export interface ModStorage {
         itemGroups?: Partial<Record<AssetGroupItemName, DeviousPadlockSettings>>
     },
     misc: {
-
+        showRoomIndicator?: boolean
     }
     version: string
 }
@@ -148,7 +148,7 @@ function buildPublicSyncStorage(): ModStorage {
     }
 
     return {
-        version: modStorage.version,
+        version: MOD_DATA.version || modStorage.version,
         remoteControl: modStorage.remoteControl ?? {},
         misc: {},
         deviousPadlock: {
