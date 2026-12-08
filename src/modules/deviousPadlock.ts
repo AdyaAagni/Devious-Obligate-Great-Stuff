@@ -131,6 +131,7 @@ export function runDogsInternalAction<T>(fn: () => T): T {
 }
 
 let goldenDogsBadgeCanvas: HTMLCanvasElement | null = null;
+let outdatedDogsBadgeCanvas: HTMLCanvasElement | null = null;
 let goldenDogsBadgeFallbackImg: HTMLImageElement | null = null;
 let isBuildingGoldenDogsBadge = false;
 let handledByPrimaryOverlayHook = false;
@@ -177,12 +178,92 @@ function installDogsBadgeTapTracker(): void {
 	window.addEventListener("click", handleBadgeTap, true);
 }
 
+function renderTintedDogsBadgeCanvas(
+	img: HTMLImageElement,
+	stops: [string, string, string]
+): HTMLCanvasElement | null {
+	const size = 64;
+	const pad = 6;
+	const drawSize = size - pad * 2;
+
+	const tmp = document.createElement("canvas");
+	tmp.width = size;
+	tmp.height = size;
+	const tmpCtx = tmp.getContext("2d");
+	if (!tmpCtx) return null;
+
+	// Base grayscale silhouette preserving all original shading and keyhole details
+	tmpCtx.filter = "grayscale(1) contrast(1.08) brightness(1.08)";
+	tmpCtx.drawImage(img, pad, pad, drawSize, drawSize);
+	tmpCtx.filter = "none";
+
+	const grad = tmpCtx.createLinearGradient(0, pad, size, size - pad);
+	grad.addColorStop(0, stops[0]);
+	grad.addColorStop(0.5, stops[1]);
+	grad.addColorStop(1, stops[2]);
+
+	// Lift shadows slightly and tint midtones/highlights into the requested palette
+	tmpCtx.globalCompositeOperation = "source-atop";
+	tmpCtx.globalAlpha = 0.52;
+	tmpCtx.fillStyle = grad;
+	tmpCtx.fillRect(0, 0, size, size);
+
+	tmpCtx.globalCompositeOperation = "color";
+	tmpCtx.globalAlpha = 0.9;
+	tmpCtx.fillStyle = grad;
+	tmpCtx.fillRect(0, 0, size, size);
+
+	// Restore exact original transparency mask
+	tmpCtx.globalCompositeOperation = "destination-in";
+	tmpCtx.globalAlpha = 1;
+	tmpCtx.drawImage(img, pad, pad, drawSize, drawSize);
+
+	// Final cached canvas with a soft dark drop-shadow for readability on light and dark rooms
+	const finalCanvas = document.createElement("canvas");
+	finalCanvas.width = size;
+	finalCanvas.height = size;
+	const finalCtx = finalCanvas.getContext("2d");
+	if (!finalCtx) return null;
+
+	finalCtx.save();
+	finalCtx.shadowColor = "rgba(0, 0, 0, 0.72)";
+	finalCtx.shadowBlur = 4;
+	finalCtx.shadowOffsetX = 0;
+	finalCtx.shadowOffsetY = 1;
+	finalCtx.drawImage(tmp, 0, 0);
+	finalCtx.restore();
+
+	return finalCanvas;
+}
+
 /**
- * Generates and caches a subtle matte-gold tinted version of the Devious Padlock icon
+ * Checks whether a remote player's DOGS version is older than the current Experimental 1.02 release.
+ */
+function isOutdatedDogsVersion(version: unknown): boolean {
+	if (typeof version !== "string") return true;
+	const trimmed = version.trim();
+	if (!trimmed) return true;
+
+	// Legacy semantic versions like "2.3.2"
+	if (/^\d+\.\d+/.test(trimmed)) return true;
+
+	const match = /^experimental\s+(\d+)\.(\d+)/i.exec(trimmed);
+	if (!match) return true;
+
+	const major = Number.parseInt(match[1], 10);
+	const minor = Number.parseInt(match[2], 10);
+	if (major < 1) return true;
+	if (major === 1 && minor < 2) return true;
+	return false;
+}
+
+/**
+ * Generates and caches both a subtle matte-gold badge (up-to-date) and a subtle crimson-red badge (outdated)
  * so chatroom rendering stays crisp and has zero per-frame filter overhead.
  */
-function getGoldenDogsRoomBadge(): HTMLCanvasElement | HTMLImageElement | null {
-	if (goldenDogsBadgeCanvas) return goldenDogsBadgeCanvas;
+function getDogsRoomBadge(isOutdated: boolean): HTMLCanvasElement | HTMLImageElement | null {
+	if (isOutdated && outdatedDogsBadgeCanvas) return outdatedDogsBadgeCanvas;
+	if (!isOutdated && goldenDogsBadgeCanvas) return goldenDogsBadgeCanvas;
 	if (goldenDogsBadgeFallbackImg) return goldenDogsBadgeFallbackImg;
 	if (isBuildingGoldenDogsBadge) return null;
 	isBuildingGoldenDogsBadge = true;
@@ -194,67 +275,16 @@ function getGoldenDogsRoomBadge(): HTMLCanvasElement | HTMLImageElement | null {
 		}
 		img.onload = () => {
 			try {
-				const size = 64;
-				const pad = 6;
-				const drawSize = size - pad * 2;
-
-				const tmp = document.createElement("canvas");
-				tmp.width = size;
-				tmp.height = size;
-				const tmpCtx = tmp.getContext("2d");
-				if (!tmpCtx) {
+				const goldCanvas = renderTintedDogsBadgeCanvas(img, ["#ebd79b", "#c9a354", "#987431"]);
+				const redCanvas = renderTintedDogsBadgeCanvas(img, ["#f5a3a3", "#d64545", "#942222"]);
+				if (!goldCanvas || !redCanvas) {
 					goldenDogsBadgeFallbackImg = img;
 					return;
 				}
-
-				// Base grayscale silhouette preserving all original shading and keyhole details
-				tmpCtx.filter = "grayscale(1) contrast(1.08) brightness(1.08)";
-				tmpCtx.drawImage(img, pad, pad, drawSize, drawSize);
-				tmpCtx.filter = "none";
-
-				// Subtle matte champagne-to-antique-gold gradient
-				const grad = tmpCtx.createLinearGradient(0, pad, size, size - pad);
-				grad.addColorStop(0, "#ebd79b");
-				grad.addColorStop(0.5, "#c9a354");
-				grad.addColorStop(1, "#987431");
-
-				// Lift shadows slightly into warm antique bronze and tint midtones/highlights into muted gold
-				tmpCtx.globalCompositeOperation = "source-atop";
-				tmpCtx.globalAlpha = 0.52;
-				tmpCtx.fillStyle = grad;
-				tmpCtx.fillRect(0, 0, size, size);
-
-				tmpCtx.globalCompositeOperation = "color";
-				tmpCtx.globalAlpha = 0.9;
-				tmpCtx.fillStyle = grad;
-				tmpCtx.fillRect(0, 0, size, size);
-
-				// Restore exact original transparency mask
-				tmpCtx.globalCompositeOperation = "destination-in";
-				tmpCtx.globalAlpha = 1;
-				tmpCtx.drawImage(img, pad, pad, drawSize, drawSize);
-
-				// Final cached canvas with a soft dark drop-shadow for readability on light and dark rooms
-				const finalCanvas = document.createElement("canvas");
-				finalCanvas.width = size;
-				finalCanvas.height = size;
-				const finalCtx = finalCanvas.getContext("2d");
-				if (!finalCtx) {
-					goldenDogsBadgeFallbackImg = img;
-					return;
-				}
-
-				finalCtx.save();
-				finalCtx.shadowColor = "rgba(0, 0, 0, 0.72)";
-				finalCtx.shadowBlur = 4;
-				finalCtx.shadowOffsetX = 0;
-				finalCtx.shadowOffsetY = 1;
-				finalCtx.drawImage(tmp, 0, 0);
-				finalCtx.restore();
-
-				goldenDogsBadgeCanvas = finalCanvas;
+				goldenDogsBadgeCanvas = goldCanvas;
+				outdatedDogsBadgeCanvas = redCanvas;
 			} catch (error) {
-				logger.warn("Failed to tint golden DOGS room badge, using base icon:", error);
+				logger.warn("Failed to tint DOGS room badge, using base icon:", error);
 				goldenDogsBadgeFallbackImg = img;
 			}
 		};
@@ -273,8 +303,8 @@ function getGoldenDogsRoomBadge(): HTMLCanvasElement | HTMLImageElement | null {
 }
 
 /**
- * Draws a subtle golden Devious Padlock indicator below the top-left BCX icon slot
- * (mirroring ER's second-row position on the right) for any player running DOGS.
+ * Draws a subtle golden Devious Padlock indicator (or crimson-red for outdated DOGS versions)
+ * below the top-left BCX icon slot for any player running DOGS.
  */
 function drawDogsRoomIndicator(C: Character, CharX: number, CharY: number, Zoom: number): void {
 	if (!C || typeof C.IsPlayer !== "function" || modStorage?.misc?.showRoomIndicator === false) return;
@@ -284,7 +314,12 @@ function drawDogsRoomIndicator(C: Character, CharX: number, CharY: number, Zoom:
 	const dogsData = C.IsPlayer() ? modStorage : C.DOGS;
 	if (!dogsData) return;
 
-	const badge = getGoldenDogsRoomBadge();
+	const rawVersion = C.IsPlayer()
+		? (MOD_DATA.version || modStorage.version || "Active")
+		: dogsData.version;
+	const isOutdated = !C.IsPlayer() && isOutdatedDogsVersion(rawVersion);
+
+	const badge = getDogsRoomBadge(isOutdated);
 	if (!badge) return;
 
 	const iconSize = 40 * Zoom;
@@ -310,10 +345,10 @@ function drawDogsRoomIndicator(C: Character, CharX: number, CharY: number, Zoom:
 	MainCanvas.restore();
 
 	if (showTooltip) {
-		const versionText = C.IsPlayer()
-			? (MOD_DATA.version || modStorage.version || "Active")
-			: (dogsData.version || "Active");
-		const label = `DOGS • ${versionText}`;
+		const versionText = typeof rawVersion === "string" && rawVersion.trim() !== "" ? rawVersion : "Unknown";
+		const label = isOutdated
+			? `DOGS • ${versionText} (outdated)`
+			: `DOGS • ${versionText}`;
 
 		MainCanvas.save();
 		const fontSize = Math.max(13, Math.round(18 * Zoom));
@@ -325,8 +360,8 @@ function drawDogsRoomIndicator(C: Character, CharX: number, CharY: number, Zoom:
 		const boxX = Math.max(8, Math.min(2000 - boxWidth - 8, iconX + iconSize / 2 - boxWidth / 2));
 		const boxY = Math.max(8, iconY - boxHeight - 6);
 
-		MainCanvas.fillStyle = "rgba(18, 16, 14, 0.88)";
-		MainCanvas.strokeStyle = "rgba(212, 175, 95, 0.85)";
+		MainCanvas.fillStyle = isOutdated ? "rgba(28, 12, 12, 0.90)" : "rgba(18, 16, 14, 0.88)";
+		MainCanvas.strokeStyle = isOutdated ? "rgba(220, 76, 76, 0.9)" : "rgba(212, 175, 95, 0.85)";
 		MainCanvas.lineWidth = 1.5;
 		const radius = 6;
 		MainCanvas.beginPath();
@@ -343,7 +378,7 @@ function drawDogsRoomIndicator(C: Character, CharX: number, CharY: number, Zoom:
 		MainCanvas.fill();
 		MainCanvas.stroke();
 
-		MainCanvas.fillStyle = "#f2dfb0";
+		MainCanvas.fillStyle = isOutdated ? "#fecaca" : "#f2dfb0";
 		MainCanvas.textAlign = "center";
 		MainCanvas.textBaseline = "middle";
 		MainCanvas.fillText(label, boxX + boxWidth / 2, boxY + boxHeight / 2 + 1);
