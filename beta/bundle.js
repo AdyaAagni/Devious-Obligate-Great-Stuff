@@ -9871,6 +9871,117 @@ One of mods you are using is using an old version of SDK. It will work for now b
       dogsInternalActionDepth--;
     }
   }
+  var goldenDogsBadgeCanvas = null;
+  var isBuildingGoldenDogsBadge = false;
+  function getGoldenDogsRoomBadge() {
+    if (goldenDogsBadgeCanvas) return goldenDogsBadgeCanvas;
+    if (isBuildingGoldenDogsBadge) return null;
+    isBuildingGoldenDogsBadge = true;
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      try {
+        const size = 64;
+        const pad = 6;
+        const drawSize = size - pad * 2;
+        const tmp = document.createElement("canvas");
+        tmp.width = size;
+        tmp.height = size;
+        const tmpCtx = tmp.getContext("2d");
+        if (!tmpCtx) return;
+        tmpCtx.filter = "grayscale(1) contrast(1.08) brightness(1.08)";
+        tmpCtx.drawImage(img, pad, pad, drawSize, drawSize);
+        tmpCtx.filter = "none";
+        const grad = tmpCtx.createLinearGradient(0, pad, size, size - pad);
+        grad.addColorStop(0, "#ebd79b");
+        grad.addColorStop(0.5, "#c9a354");
+        grad.addColorStop(1, "#987431");
+        tmpCtx.globalCompositeOperation = "source-atop";
+        tmpCtx.globalAlpha = 0.52;
+        tmpCtx.fillStyle = grad;
+        tmpCtx.fillRect(0, 0, size, size);
+        tmpCtx.globalCompositeOperation = "color";
+        tmpCtx.globalAlpha = 0.9;
+        tmpCtx.fillStyle = grad;
+        tmpCtx.fillRect(0, 0, size, size);
+        tmpCtx.globalCompositeOperation = "destination-in";
+        tmpCtx.globalAlpha = 1;
+        tmpCtx.drawImage(img, pad, pad, drawSize, drawSize);
+        const finalCanvas = document.createElement("canvas");
+        finalCanvas.width = size;
+        finalCanvas.height = size;
+        const finalCtx = finalCanvas.getContext("2d");
+        if (!finalCtx) return;
+        finalCtx.save();
+        finalCtx.shadowColor = "rgba(0, 0, 0, 0.72)";
+        finalCtx.shadowBlur = 4;
+        finalCtx.shadowOffsetX = 0;
+        finalCtx.shadowOffsetY = 1;
+        finalCtx.drawImage(tmp, 0, 0);
+        finalCtx.restore();
+        goldenDogsBadgeCanvas = finalCanvas;
+      } catch (error) {
+        logger.warn("Failed to build golden DOGS room badge:", error);
+      }
+    };
+    img.onerror = () => {
+      isBuildingGoldenDogsBadge = false;
+    };
+    img.src = devious_padlock_default;
+    return null;
+  }
+  function drawDogsRoomIndicator(C, CharX, CharY, Zoom) {
+    if (!C || modStorage?.misc?.showRoomIndicator === false) return;
+    const hideIconState = window.ChatRoomHideIconState;
+    if (typeof hideIconState === "number" && hideIconState !== 0) return;
+    const dogsData = C.IsPlayer() ? modStorage : C.DOGS;
+    if (!dogsData) return;
+    const badge = getGoldenDogsRoomBadge();
+    if (!badge) return;
+    const iconSize = 38 * Zoom;
+    const iconX = CharX + 116 * Zoom;
+    const iconY = CharY + 72 * Zoom;
+    const isHovered = typeof MouseIn === "function" && MouseIn(iconX, iconY, iconSize, iconSize);
+    MainCanvas.save();
+    MainCanvas.globalAlpha = isHovered ? 1 : 0.84;
+    MainCanvas.drawImage(badge, iconX, iconY, iconSize, iconSize);
+    MainCanvas.restore();
+    if (isHovered) {
+      const versionText = C.IsPlayer() ? MOD_DATA.version || modStorage.version || "Active" : dogsData.version || "Active";
+      const label = `DOGS \u2022 ${versionText}`;
+      MainCanvas.save();
+      const fontSize = Math.max(13, Math.round(18 * Zoom));
+      MainCanvas.font = `${fontSize}px ${CommonGetFontName()}`;
+      const textWidth = MainCanvas.measureText(label).width;
+      const boxPadX = 10;
+      const boxHeight = fontSize + 10;
+      const boxWidth = textWidth + boxPadX * 2;
+      const boxX = Math.max(8, Math.min(2e3 - boxWidth - 8, iconX + iconSize / 2 - boxWidth / 2));
+      const boxY = Math.max(8, iconY - boxHeight - 6);
+      MainCanvas.fillStyle = "rgba(18, 16, 14, 0.88)";
+      MainCanvas.strokeStyle = "rgba(212, 175, 95, 0.85)";
+      MainCanvas.lineWidth = 1.5;
+      const radius = 6;
+      MainCanvas.beginPath();
+      MainCanvas.moveTo(boxX + radius, boxY);
+      MainCanvas.lineTo(boxX + boxWidth - radius, boxY);
+      MainCanvas.quadraticCurveTo(boxX + boxWidth, boxY, boxX + boxWidth, boxY + radius);
+      MainCanvas.lineTo(boxX + boxWidth, boxY + boxHeight - radius);
+      MainCanvas.quadraticCurveTo(boxX + boxWidth, boxY + boxHeight, boxX + boxWidth - radius, boxY + boxHeight);
+      MainCanvas.lineTo(boxX + radius, boxY + boxHeight);
+      MainCanvas.quadraticCurveTo(boxX, boxY + boxHeight, boxX, boxY + boxHeight - radius);
+      MainCanvas.lineTo(boxX, boxY + radius);
+      MainCanvas.quadraticCurveTo(boxX, boxY, boxX + radius, boxY);
+      MainCanvas.closePath();
+      MainCanvas.fill();
+      MainCanvas.stroke();
+      MainCanvas.fillStyle = "#f2dfb0";
+      MainCanvas.textAlign = "center";
+      MainCanvas.textBaseline = "middle";
+      MainCanvas.fillText(label, boxX + boxWidth / 2, boxY + boxHeight / 2 + 1);
+      MainCanvas.restore();
+    }
+  }
   function isGroupProtectedFromCheatButtons(groupName, target = Player) {
     if (!groupName || !target) return false;
     if (target.IsPlayer()) {
@@ -11676,9 +11787,17 @@ One of mods you are using is using an old version of SDK. It will work for now b
           }
         }
       } catch (error) {
-        logger.warn("Failed to inspect/rewrite outgoing ServerSend packet:", error);
+        logger.warn("Failed to rewrite DeviousPadlock chat action:", error);
       }
       return next(args);
+    });
+    safeHookOptional("ChatRoomDrawCharacterOverlay", HookPriority.OBSERVE, (args, next) => {
+      const ret = next(args);
+      const [C, CharX, CharY, Zoom] = args;
+      if (C && typeof CharX === "number" && typeof CharY === "number" && typeof Zoom === "number") {
+        drawDogsRoomIndicator(C, CharX, CharY, Zoom);
+      }
+      return ret;
     });
     hookFunction("TextLoad", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
       if (CurrentScreen === "InspectDeviousPadlock") {
@@ -11756,7 +11875,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
       publicItemGroups[groupName] = compactEntry;
     }
     return {
-      version: modStorage.version,
+      version: MOD_DATA.version || modStorage.version,
       remoteControl: modStorage.remoteControl ?? {},
       misc: {},
       deviousPadlock: {
@@ -12645,6 +12764,17 @@ One of mods you are using is using an old version of SDK. It will work for now b
           this.setSubscreen(s);
         });
       });
+      this.createCheckbox({
+        text: "Show golden DOGS icon above players in chat rooms",
+        x: 220,
+        y: 595,
+        width: 760,
+        isChecked: modStorage.misc?.showRoomIndicator ?? true,
+        onChange() {
+          modStorage.misc ??= {};
+          modStorage.misc.showRoomIndicator = !(modStorage.misc.showRoomIndicator ?? true);
+        }
+      });
       this.createCard({
         name: getText("common.version"),
         value: MOD_DATA.version,
@@ -12869,19 +12999,26 @@ One of mods you are using is using an old version of SDK. It will work for now b
   };
 
   // src/index.ts
-  var MOD_VERSION = "Experimental 1.01";
+  var MOD_VERSION = "Experimental 1.02";
   var MY_GITHUB_REPO_URL = "https://github.com/AdyaAagni/Devious-Obligate-Great-Stuff";
   var CHANGELOG_ENTRIES = [
     {
+      title: "Experimental 1.02",
+      items: [
+        "Fixed a crash when using Remote Control (/connect) in current Bondage Club versions (R134+) and improved Remote Control menu stability.",
+        "Fixed an issue where outfits with many Devious Padlocks (e.g. BCX item imports) failed to sync properly by drastically reducing room sync payload size.",
+        "Strengthened anti-cheat protection against external cheat mods (such as BCC and UltraBC), covering direct packet bypasses, silent tampering, and unauthorized attempts to free other players.",
+        "Expanded the blocked cheat command list and clarified in the Advanced tab that automatic lock reapplying always stays enabled.",
+        "Added a subtle golden Devious Padlock badge above DOGS users in chat rooms (positioned cleanly below BCX with a version tooltip on hover, toggleable in the DOGS main menu)."
+      ]
+    },
+    {
       title: "Experimental 1.01",
       items: [
-        "Fixed a critical bug where syncing or editing padlock settings could leak onto other players wearing a padlock on the same slot in the room.",
-        "Hardened padlock update, sync, placement, and removal packets with strict target verification and per-slot permission validation.",
-        "Prevented stale sync rules or room sync events from overwriting new locks or spawning unintended locks.",
-        "Fixed the Member Numbers editor for Exclusive Padlocks so member numbers can now be added, viewed, and removed reliably.",
-        "Added an Advanced option to block unauthorized external mod cheat buttons and bypasses (e.g. UltraBC release, unlock, item-swap, and force-leave buttons) while preserving official Bondage Club safewords.",
-        "Added a legacy lock cleanup button (Unlock icon) in the DOGS main menu with a two-step warning confirmation to safely remove old/incompatible Devious Padlocks (including Experimental 1.0 locks) without affecting new Experimental 1.01+ locks or normal Bondage Club locks.",
-        "Added a startup warning if an older or duplicate version of DOGS is still enabled in FUSAM."
+        "Fixed cross-player padlock syncing leaks and hardened packet target & permission validation.",
+        "Fixed the Member Numbers editor for Exclusive Padlocks.",
+        "Added an Advanced option to block external cheat mod buttons while keeping official safewords working.",
+        "Added the legacy lock cleanup button in the main menu and a startup warning for duplicate FUSAM installs."
       ]
     }
   ];
@@ -12989,7 +13126,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
     p1.style.border = "1px solid #fecaca";
     p1.style.borderRadius = "8px";
     p1.style.padding = "12px 14px";
-    p1.textContent = "An older or duplicate version of DOGS is currently active alongside DOGS Experimental 1.01. Running both versions at the same time causes conflicts and padlock bugs.";
+    p1.textContent = `An older or duplicate version of DOGS is currently active alongside DOGS ${MOD_VERSION}. Running both versions at the same time causes conflicts and padlock bugs.`;
     const p2 = document.createElement("p");
     p2.style.margin = "0";
     p2.textContent = "Please open FUSAM, disable the old DOGS addon there, and reload Bondage Club (F5).";
