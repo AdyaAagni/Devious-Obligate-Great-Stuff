@@ -9875,6 +9875,40 @@ One of mods you are using is using an old version of SDK. It will work for now b
   var goldenDogsBadgeFallbackImg = null;
   var isBuildingGoldenDogsBadge = false;
   var handledByPrimaryOverlayHook = false;
+  var pinnedDogsBadgeTooltipUntil = /* @__PURE__ */ new Map();
+  var lastRenderedDogsBadgeRects = /* @__PURE__ */ new Map();
+  var hasInstalledDogsBadgeTapTracker = false;
+  function getCharacterBadgeKey(C) {
+    if (typeof C.MemberNumber === "number" && Number.isFinite(C.MemberNumber)) {
+      return C.MemberNumber;
+    }
+    return C.IsPlayer?.() ? -1 : null;
+  }
+  function installDogsBadgeTapTracker() {
+    if (hasInstalledDogsBadgeTapTracker) return;
+    hasInstalledDogsBadgeTapTracker = true;
+    const handleBadgeTap = (event) => {
+      if (CurrentScreen !== "ChatRoom" || !ServerPlayerIsInChatRoom()) return;
+      if (modStorage?.misc?.showRoomIndicator === false) return;
+      const hideIconState = window.ChatRoomHideIconState;
+      if (typeof hideIconState === "number" && hideIconState !== 0) return;
+      if (typeof MouseIn !== "function") return;
+      for (const [memberKey, rect] of lastRenderedDogsBadgeRects.entries()) {
+        if (MouseIn(rect.x, rect.y, rect.size, rect.size)) {
+          pinnedDogsBadgeTooltipUntil.set(memberKey, Date.now() + 3500);
+          event.preventDefault();
+          event.stopPropagation();
+          if (typeof event.stopImmediatePropagation === "function") {
+            event.stopImmediatePropagation();
+          }
+          return;
+        }
+      }
+    };
+    window.addEventListener("pointerdown", handleBadgeTap, true);
+    window.addEventListener("mousedown", handleBadgeTap, true);
+    window.addEventListener("click", handleBadgeTap, true);
+  }
   function getGoldenDogsRoomBadge() {
     if (goldenDogsBadgeCanvas) return goldenDogsBadgeCanvas;
     if (goldenDogsBadgeFallbackImg) return goldenDogsBadgeFallbackImg;
@@ -9960,12 +9994,22 @@ One of mods you are using is using an old version of SDK. It will work for now b
     const iconSize = 40 * Zoom;
     const iconX = CharX + 114 * Zoom;
     const iconY = CharY + 66 * Zoom;
+    const badgeKey = getCharacterBadgeKey(C);
+    if (badgeKey !== null) {
+      lastRenderedDogsBadgeRects.set(badgeKey, { x: iconX, y: iconY, size: iconSize });
+    }
     const isHovered = typeof MouseIn === "function" && MouseIn(iconX, iconY, iconSize, iconSize);
+    const pinnedUntil = badgeKey !== null ? pinnedDogsBadgeTooltipUntil.get(badgeKey) ?? 0 : 0;
+    const isPinned = pinnedUntil > Date.now();
+    if (!isPinned && pinnedUntil !== 0 && badgeKey !== null) {
+      pinnedDogsBadgeTooltipUntil.delete(badgeKey);
+    }
+    const showTooltip = isHovered || isPinned;
     MainCanvas.save();
-    MainCanvas.globalAlpha = isHovered ? 1 : 0.84;
+    MainCanvas.globalAlpha = showTooltip ? 1 : 0.84;
     MainCanvas.drawImage(badge, iconX, iconY, iconSize, iconSize);
     MainCanvas.restore();
-    if (isHovered) {
+    if (showTooltip) {
       const versionText = C.IsPlayer() ? MOD_DATA.version || modStorage.version || "Active" : dogsData.version || "Active";
       const label = `DOGS \u2022 ${versionText}`;
       MainCanvas.save();
@@ -11810,6 +11854,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
       }
       return next(args);
     });
+    installDogsBadgeTapTracker();
     const tryDrawFromOverlayArgs = (args, isPrimary) => {
       const [C, CharX, CharY, Zoom] = args;
       if (C && typeof C === "object" && typeof C.IsPlayer === "function" && typeof CharX === "number" && typeof CharY === "number" && typeof Zoom === "number") {
