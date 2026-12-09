@@ -10282,6 +10282,17 @@ One of mods you are using is using an old version of SDK. It will work for now b
     }
     return false;
   }
+  function cloneAppearanceItem(item) {
+    const canonicalAsset = item.Asset?.Group?.Name && item.Asset?.Name ? AssetGet(item.Asset.Group.Family, item.Asset.Group.Name, item.Asset.Name) ?? item.Asset : item.Asset;
+    const copy = {
+      ...item,
+      Asset: canonicalAsset
+    };
+    if (item.Color !== void 0) copy.Color = cloneDeep_default(item.Color);
+    if (item.Property !== void 0) copy.Property = cloneDeep_default(item.Property);
+    if (item.Craft !== void 0) copy.Craft = cloneDeep_default(item.Craft);
+    return copy;
+  }
   function refreshProtectedItemsCache(target) {
     if (!target || typeof target.MemberNumber !== "number" || !Array.isArray(target.Appearance)) return;
     const itemGroups = target.IsPlayer() ? modStorage.deviousPadlock?.itemGroups : target.DOGS?.deviousPadlock?.itemGroups;
@@ -10302,7 +10313,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
       activeGroups.add(groupName);
       const currentItem = InventoryGet(target, groupName);
       if (currentItem && currentItem.Asset?.Name === settings.item.name && Boolean(currentItem.Property?.LockedBy)) {
-        charCache.set(groupName, cloneDeep_default(currentItem));
+        charCache.set(groupName, cloneAppearanceItem(currentItem));
       }
     }
     for (const cachedGroup of [...charCache.keys()]) {
@@ -10322,24 +10333,24 @@ One of mods you are using is using an old version of SDK. It will work for now b
       const settings = getPadlockSettings(target, groupName);
       const currentItem = InventoryGet(target, groupName);
       if (currentItem && (!settings || currentItem.Asset?.Name === settings.item.name) && Boolean(currentItem.Property?.LockedBy)) {
-        snapshots.set(groupName, cloneDeep_default(currentItem));
+        snapshots.set(groupName, cloneAppearanceItem(currentItem));
       }
     }
     return snapshots;
   }
   function getProtectedItemBackup(target, groupName, extraSnapshots) {
     const fromExtra = extraSnapshots?.get(groupName);
-    if (fromExtra) return cloneDeep_default(fromExtra);
+    if (fromExtra) return cloneAppearanceItem(fromExtra);
     if (typeof target.MemberNumber === "number") {
       const fromActive = activeProtectedSnapshots.get(target.MemberNumber)?.get(groupName);
-      if (fromActive) return cloneDeep_default(fromActive);
+      if (fromActive) return cloneAppearanceItem(fromActive);
       const fromCache = lastKnownProtectedItems.get(target.MemberNumber)?.get(groupName);
-      if (fromCache) return cloneDeep_default(fromCache);
+      if (fromCache) return cloneAppearanceItem(fromCache);
     }
     const settings = getPadlockSettings(target, groupName);
     const currentItem = InventoryGet(target, groupName);
     if (currentItem && settings && currentItem.Asset?.Name === settings.item.name && Boolean(currentItem.Property?.LockedBy)) {
-      return cloneDeep_default(currentItem);
+      return cloneAppearanceItem(currentItem);
     }
     if (target.IsPlayer() && settings) {
       const rebuilt = buildRestoredItem(groupName, settings.item);
