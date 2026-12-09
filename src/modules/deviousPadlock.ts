@@ -117,6 +117,7 @@ let remoteSyncDepth = 0;
 let lastTrustedUserClickTime = 0;
 let lastCheatBypassNoticeTime = 0;
 let hasInstalledTrustedClickTracker = false;
+let hasInstalledCheatCommandKeyGuard = false;
 let activeCheatCommandUntil = 0;
 let activeCheatCommandTargetNumber: number | null = null;
 
@@ -129,6 +130,12 @@ const ROOM_LEAVE_CHEAT_COMMANDS = new Set<string>([
 	"/quit", "/leave", "/exit", "/leaveroom", "/forceleave", "/kickself",
 	"/rejoin", "/lobby", "/mainhall", "/disconnect", "/tp", "/teleport",
 	"/join", "/joinroom", "/goto", "/room"
+]);
+
+// Commands that may selectively remove unprotected restraints on ANOTHER player while shielding protected slots
+const SELECTIVE_REMOTE_REMOVAL_COMMANDS = new Set<string>([
+	"/release", "/totalrelease", "/unlock", "/untie", "/free",
+	"/unrestrain", "/unbind", "/releaseall", "/unlockall", "/removelocks"
 ]);
 
 /**
@@ -523,8 +530,7 @@ function hasUnprotectedWornRestraintsOrLocks(target: Character): boolean {
 		if (!groupName || !group.IsItem()) continue;
 		const isRestraintOrLocked =
 			Boolean(item.Property?.LockedBy) ||
-			Boolean(item.Asset?.IsRestraint) ||
-			groupName.startsWith("Item");
+			Boolean(item.Asset?.IsRestraint);
 		if (!isRestraintOrLocked) continue;
 		if (
 			!isGroupProtectedFromCheatCommands(groupName, target) &&
@@ -903,9 +909,13 @@ function checkAndBlockCheatCommand(rawMessage: unknown): boolean {
 		return false;
 	}
 
-	// If the target ALSO has unprotected items/locks, allow the command to execute on those
-	// while selectively shielding ONLY the protected slot(s) via our per-slot hooks!
-	if (hasUnprotectedWornRestraintsOrLocks(target)) {
+	// Only allow selective per-slot shielding for explicit removal commands targeting ANOTHER player
+	// who also wears unprotected restraints; ALWAYS block self-commands (like /wardrobe, /release, etc.) outright!
+	if (
+		!target.IsPlayer() &&
+		SELECTIVE_REMOTE_REMOVAL_COMMANDS.has(commandWord) &&
+		hasUnprotectedWornRestraintsOrLocks(target)
+	) {
 		refreshProtectedItemsCache(target);
 		activeCheatCommandUntil = Date.now() + 2500;
 		activeCheatCommandTargetNumber = typeof target.MemberNumber === "number" ? target.MemberNumber : null;
@@ -1017,10 +1027,24 @@ function installTrustedClickTracker(): void {
 	window.addEventListener("click", markTrustedInteraction, true);
 }
 
-function scheduleAppearancePush(delayMs = 800): void {
-	if (appearancePushTimer !== null) {
-		window.clearTimeout(appearancePushTimer);
-	}
+/**
+ * Capture-phase Enter guard on #InputChat so cheat mods that intercept keydown before
+ * ChatRoomSendChat/CommandExecute cannot sneak commands like /wardrobe or /leave past DOGS.
+ */
+function installCheatCommandKeyGuard(): void {
+	if (hasInstalledCheatCommandKeyGuard) return;
+	hasInstalledCheatCommandKeyGuard = true;
+	window.addEventListener("keydown", (event: KeyboardEvent) => {
+		if (event.key !== "Enter" || event.shiftKey) return;
+		const activeEl = document.activeElement as (HTMLInputElement | HTMLTextAreaElement | null);
+		if (!activeEl || activeEl.id !== "InputChat") return;
+		if (checkAndBlockCheatCommand(activeEl.value)) {
+			event.preventDefault();
+			event.stopImmediatePropagation();
+			activeEl.value = "";
+		}
+	}, true);
+}
 	appearancePushTimer = window.setTimeout(() => {
 		appearancePushTimer = null;
 		suppressSelfSyncUntil = Date.now() + 2500;
@@ -2688,7 +2712,7 @@ export async function loadDeviousPadlock(): Promise<void> {
 
 	// Track trusted clicks and official BC safeword/sync paths so we only block unauthorized mod button bypasses
 	installTrustedClickTracker();
-
+	installCheatCommandKeyGuard();
 	["ChatRoomSafewordRevert", "ChatRoomSafewordRelease"].forEach((fnName) => {
 		safeHookOptional(fnName, HookPriority.ADD_BEHAVIOR, (args, next) => {
 			safewordActiveDepth++;
@@ -2861,107 +2885,22 @@ export async function loadDeviousPadlock(): Promise<void> {
 		return next(args);
 	});
 
-	hookFunction("InventoryLock", HookPriority.ADD_BEHAVIOR, (args, next) => {
-		const [C, Item, Lock, MemberNumber] = args as [Character, Item | AssetGroupName, Item | AssetLockType, null | number | string];
-		const lockName = typeof Lock === "string" ? Lock : Lock?.Asset?.Name;
-		if (lockName === deviousPadlock.Name) {
-			args[2] = BasePadlock.EXCLUSIVE;
-			const targetItemBefore = typeof Item === "string" ? InventoryGet(C, Item) : Item;
-			if (targetItemBefore) {
-				targetItemBefore.Property ??= {};
-				targetItemBefore.Property.IsDeviousLock = true;
-				(targetItemBefore.Property as Record<string, unknown>).HonestLock = HONEST_LOCK_MARKER;
-			}
-			const ret = next(args);
-			const targetItemAfter = typeof Item === "string" ? InventoryGet(C, Item) : Item;
-			if (targetItemAfter) {
-				targetItemAfter.Property ??= {};
-				targetItemAfter.Property.IsDeviousLock = true;
-				(targetItemAfter.Property as Record<string, unknown>).HonestLock = HONEST_LOCK_MARKER;
-				const groupName = targetItemAfter.Asset?.Group?.Name as AssetGroupItemName | undefined;
-				if (C && groupName) {
-					if (C.IsPlayer()) {
-						const parsedOwner = Number(MemberNumber ?? Player.MemberNumber);
-						const ownerId = Number.isInteger(parsedOwner) ? parsedOwner : Player.MemberNumber;
-						registerDeviousPadlockInModStorage(groupName, ownerId);
-						syncStorage();
-					} else if (C.DOGS) {
-						messagesManager.sendPacket("putDeviousPadlock", {
-							groupName,
-							targetMemberNumber: C.MemberNumber
-						}, C.MemberNumber);
-					}
-				}
-			}
-			return ret;
-		}
-		return next(args);
-	});
-
-	hookFunction("ItemPropertiesCompress", HookPriority.ADD_BEHAVIOR, (args, next) => {
-		const item = args[0] as Item | undefined;
-		const result = next(args);
-
-		if (!result || typeof result !== "object") return result;
-
+	// Block unauthorized wardrobe bypasses (e.g. /wardrobe or mod wardrobe buttons) while bound / unable to change clothes
+	safeHookOptional("CharacterAppearanceLoadCharacter", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
+		const target = args[0] as Character | undefined;
 		if (
-			item?.Property?.IsDeviousLock === true ||
-			(typeof item?.Property?.LockMessage === "string" && item.Property.LockMessage.startsWith("\u200b"))
+			target &&
+			ServerPlayerIsInChatRoom() &&
+			!remoteControlIsInteracting &&
+			isExternalBypassContext() &&
+			(hasPreventCheatButtonsActive(Player) || hasPreventCheatCommandsActive(Player))
 		) {
-			(result as Record<string, unknown>).IsDeviousLock = true;
-		}
-		if ((item?.Property as Record<string, unknown> | undefined)?.HonestLock === HONEST_LOCK_MARKER) {
-			(result as Record<string, unknown>).HonestLock = HONEST_LOCK_MARKER;
-		}
-
-		return result;
-	});
-
-	hookFunction("ItemPropertiesDecompress", HookPriority.ADD_BEHAVIOR, (args, next) => {
-		const item = args[0] as Item | undefined;
-		const properties = args[1] as ItemPropertiesMinimized | undefined;
-		const result = next(args);
-
-		if (!item?.Property) return result;
-
-		const lockedBy = item.Property.LockedBy;
-		const isBaseLock =
-			!!lockedBy && Object.values(BasePadlock).includes(lockedBy as BasePadlock);
-
-		if (!isBaseLock) return result;
-
-		const fromPayload = properties != null && (properties as Record<string, unknown>).IsDeviousLock === true;
-		const fromItem = item.Property.IsDeviousLock === true;
-		const fromMarker =
-			typeof item.Property.LockMessage === "string" &&
-			item.Property.LockMessage.startsWith("\u200b");
-
-		if (fromPayload || fromItem || fromMarker) {
-			item.Property.IsDeviousLock = true;
-		}
-
-		const honestFromPayload = properties != null && (properties as Record<string, unknown>).HonestLock === HONEST_LOCK_MARKER;
-		const honestFromItem = (item.Property as Record<string, unknown>).HonestLock === HONEST_LOCK_MARKER;
-		if (honestFromPayload || honestFromItem) {
-			(item.Property as Record<string, unknown>).HonestLock = HONEST_LOCK_MARKER;
-		}
-
-		return result;
-	});
-
-	hookFunction("DialogSetStatus", HookPriority.ADD_BEHAVIOR, (args, next) => {
-		const C = CurrentCharacter!;
-		const [status] = args;
-		if (
-			typeof status === "string" &&
-			status.startsWith("This looks like its locked by a") &&
-			isDeviousLock(InventoryGet(C, C.FocusGroup!.Name), C) &&
-			(C.IsPlayer() || C.DOGS)
-		) {
-			if (C.IsPlayer()) {
-				args[0] = "This looks like its locked by a devious padlock, you are totally helpless :3";
-			} else {
-				args[0] = `This looks like its locked by a devious padlock, ${getNickname(C)} is totally helpless :3`;
+			const canChangeOwn = typeof Player.CanChangeOwnClothes === "function"
+				? Player.CanChangeOwnClothes()
+				: Player.CanInteract();
+			if ((target.IsPlayer() && (!Player.CanInteract() || !canChangeOwn)) || (!target.IsPlayer() && !Player.CanInteract())) {
+				notifyCheatBypassAttempt("wardrobe bypass", target);
+				return;
 			}
 		}
 		return next(args);
