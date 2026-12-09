@@ -2809,27 +2809,17 @@ export async function loadDeviousPadlock(): Promise<void> {
 		return next(args);
 	});
 
-	// Block replacing a protected Devious Padlock slot or equipping items via mod buttons while unable to interact
+	// Block replacing a protected Devious Padlock slot via mod buttons (without blocking benign animation mods like BCAR/Seidr)
 	safeHookOptional("InventoryWear", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
 		const target = args[0] as Character | undefined;
 		const groupName = args[2] as AssetGroupItemName | undefined;
-		if (target && isExternalBypassContext()) {
-			if (isGroupProtectedNow(groupName, target)) {
-				notifyCheatBypassAttempt("replace locked item", target);
-				return InventoryGet(target, groupName as AssetGroupName);
-			}
-			const recentUserClick = Date.now() - lastTrustedUserClickTime < 500;
-			if (
-				target.IsPlayer() &&
-				ServerPlayerIsInChatRoom() &&
-				!remoteControlIsInteracting &&
-				recentUserClick &&
-				!Player.CanInteract() &&
-				hasPreventCheatButtonsActive(Player)
-			) {
-				notifyCheatBypassAttempt("external wardrobe button", Player);
-				return InventoryGet(Player, groupName as AssetGroupName);
-			}
+		if (
+			target &&
+			isExternalBypassContext() &&
+			isGroupProtectedNow(groupName, target)
+		) {
+			notifyCheatBypassAttempt("replace locked item", target);
+			return InventoryGet(target, groupName as AssetGroupName);
 		}
 		return next(args);
 	});
