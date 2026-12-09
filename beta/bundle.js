@@ -12020,16 +12020,9 @@ One of mods you are using is using an old version of SDK. It will work for now b
     safeHookOptional("InventoryWear", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
       const target = args[0];
       const groupName = args[2];
-      if (target && isExternalBypassContext()) {
-        if (isGroupProtectedNow(groupName, target)) {
-          notifyCheatBypassAttempt("replace locked item", target);
-          return InventoryGet(target, groupName);
-        }
-        const recentUserClick = Date.now() - lastTrustedUserClickTime < 500;
-        if (target.IsPlayer() && ServerPlayerIsInChatRoom() && !remoteControlIsInteracting && recentUserClick && !Player.CanInteract() && hasPreventCheatButtonsActive(Player)) {
-          notifyCheatBypassAttempt("external wardrobe button", Player);
-          return InventoryGet(Player, groupName);
-        }
+      if (target && isExternalBypassContext() && isGroupProtectedNow(groupName, target)) {
+        notifyCheatBypassAttempt("replace locked item", target);
+        return InventoryGet(target, groupName);
       }
       return next(args);
     });
