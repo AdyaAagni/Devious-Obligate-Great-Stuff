@@ -10214,7 +10214,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
     }
     return false;
   }
-  function hasPreventCheatCommandsActive(target = Player) {
+  function hasPreventCheatCommandsActive(target = Player, actor = Player) {
     if (!target) return false;
     if (target.IsPlayer()) {
       if (!modStorage.deviousPadlock?.state || deviousPadlockTriggerCooldown.state) return false;
@@ -10233,7 +10233,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
     if (!remoteGroups) return false;
     for (const rawGroup of Object.keys(remoteGroups)) {
       const groupName = rawGroup;
-      if (getPadlockSettings(target, groupName)?.preventCheatCommands) {
+      if (getPadlockSettings(target, groupName)?.preventCheatCommands && !hasKeyToPadlock(groupName, actor, target)) {
         return true;
       }
     }
@@ -10280,18 +10280,55 @@ One of mods you are using is using an old version of SDK. It will work for now b
       }
     }
   }
+  function resolveCommandTargetCharacter(commandArgs) {
+    if (!Array.isArray(ChatRoomCharacter) || commandArgs.length === 0) return null;
+    const firstArg = commandArgs[0]?.trim();
+    if (!firstArg) return null;
+    if (/^\d+$/.test(firstArg)) {
+      const num = Number.parseInt(firstArg, 10);
+      const byNumber = ChatRoomCharacter.find((c) => c.MemberNumber === num);
+      if (byNumber) return byNumber;
+    }
+    const lowerArg = firstArg.toLowerCase();
+    const byName = ChatRoomCharacter.find((c) => {
+      const nick = getNickname(c)?.toLowerCase();
+      const name = c.Name?.toLowerCase();
+      return nick === lowerArg || name === lowerArg;
+    });
+    return byName ?? null;
+  }
   function checkAndBlockCheatCommand(rawMessage) {
     if (typeof rawMessage !== "string") return false;
-    if (!hasPreventCheatCommandsActive(Player)) return false;
-    const trimmed = rawMessage.trim().toLowerCase();
+    const trimmed = rawMessage.trim();
     if (!trimmed.startsWith("/")) return false;
-    const commandWord = trimmed.split(/\s+/)[0];
+    const parts = trimmed.split(/\s+/);
+    const commandWord = parts[0].toLowerCase();
     if (!KNOWN_CHEAT_COMMANDS.includes(commandWord)) return false;
+    const explicitTarget = resolveCommandTargetCharacter(parts.slice(1));
+    let shouldBlock = false;
+    let tauntTarget = Player;
+    if (explicitTarget && !explicitTarget.IsPlayer()) {
+      if (hasPreventCheatCommandsActive(explicitTarget, Player)) {
+        shouldBlock = true;
+        tauntTarget = explicitTarget;
+      } else if (!Player.CanInteract() && hasPreventCheatCommandsActive(Player, Player)) {
+        shouldBlock = true;
+        tauntTarget = Player;
+      }
+    } else if (hasPreventCheatCommandsActive(Player, Player)) {
+      shouldBlock = true;
+      tauntTarget = Player;
+    }
+    if (!shouldBlock) return false;
     const now = Date.now();
     if (now - lastCheatBypassNoticeTime >= 1500) {
       lastCheatBypassNoticeTime = now;
       if (ServerPlayerIsInChatRoom()) {
-        messagesManager.sendAction(pickRandomTaunt(CHEAT_COMMAND_TAUNTS)(getNickname(Player), commandWord));
+        if (tauntTarget.IsPlayer()) {
+          messagesManager.sendAction(pickRandomTaunt(CHEAT_COMMAND_TAUNTS)(getNickname(Player), commandWord));
+        } else {
+          messagesManager.sendAction(pickRandomTaunt(CHEAT_BYPASS_TAUNTS_OTHER)(getNickname(Player), getNickname(tauntTarget)));
+        }
       }
     }
     return true;
@@ -11619,13 +11656,21 @@ One of mods you are using is using an old version of SDK. It will work for now b
         return next(args);
       });
     });
-    hookFunction("DialogCanUnlock", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
+    hookFunction("DialogCanUnlock", HookPriority.ADD_BEHAVIOR, (args, next) => {
       const [target, item] = args;
-      const itemGroupName = item.Asset?.Group?.Name;
+      const itemGroupName = item?.Asset?.Group?.Name;
       if (itemGroupName && isDeviousLock(item, target) && (target.IsPlayer() || target.DOGS)) {
         const settings = getPadlockSettings(target, itemGroupName);
         if (!settings) return next(args);
         return hasKeyToPadlock(itemGroupName, Player, target);
+      }
+      return next(args);
+    });
+    hookFunction("DialogCanUnlock", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
+      const [target, item] = args;
+      const itemGroupName = item?.Asset?.Group?.Name;
+      if (target && itemGroupName && isDeviousLock(item, target) && isGroupProtectedFromCheatButtons(itemGroupName, target)) {
+        return false;
       }
       return next(args);
     });
@@ -11699,8 +11744,19 @@ One of mods you are using is using an old version of SDK. It will work for now b
       }
       return ret;
     });
+    safeHookOptional("CharacterRelease", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
+      const target = args[0];
+      const groupName = args[1];
+      if (target && ServerPlayerIsInChatRoom() && isExternalBypassContext()) {
+        const shouldBlock = typeof groupName === "string" ? isGroupProtectedFromCheatButtons(groupName, target) : hasPreventCheatButtonsActive(target);
+        if (shouldBlock) {
+          notifyCheatBypassAttempt("release button", target);
+          return;
+        }
+      }
+      return next(args);
+    });
     [
-      "CharacterRelease",
       "CharacterReleaseTotal",
       "CharacterReleaseFromLock",
       "CharacterReleaseNoLock",
@@ -11990,7 +12046,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
     });
     hookFunction("CommandExecute", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
       if (checkAndBlockCheatCommand(args[0])) {
-        return false;
+        return true;
       }
       return next(args);
     });
