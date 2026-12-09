@@ -1045,6 +1045,11 @@ function installCheatCommandKeyGuard(): void {
 		}
 	}, true);
 }
+
+function scheduleAppearancePush(delayMs = 800): void {
+	if (appearancePushTimer !== null) {
+		window.clearTimeout(appearancePushTimer);
+	}
 	appearancePushTimer = window.setTimeout(() => {
 		appearancePushTimer = null;
 		suppressSelfSyncUntil = Date.now() + 2500;
@@ -2901,6 +2906,112 @@ export async function loadDeviousPadlock(): Promise<void> {
 			if ((target.IsPlayer() && (!Player.CanInteract() || !canChangeOwn)) || (!target.IsPlayer() && !Player.CanInteract())) {
 				notifyCheatBypassAttempt("wardrobe bypass", target);
 				return;
+			}
+		}
+		return next(args);
+	});
+
+	hookFunction("InventoryLock", HookPriority.ADD_BEHAVIOR, (args, next) => {
+		const [C, Item, Lock, MemberNumber] = args as [Character, Item | AssetGroupName, Item | AssetLockType, null | number | string];
+		const lockName = typeof Lock === "string" ? Lock : Lock?.Asset?.Name;
+		if (lockName === deviousPadlock.Name) {
+			args[2] = BasePadlock.EXCLUSIVE;
+			const targetItemBefore = typeof Item === "string" ? InventoryGet(C, Item) : Item;
+			if (targetItemBefore) {
+				targetItemBefore.Property ??= {};
+				targetItemBefore.Property.IsDeviousLock = true;
+				(targetItemBefore.Property as Record<string, unknown>).HonestLock = HONEST_LOCK_MARKER;
+			}
+			const ret = next(args);
+			const targetItemAfter = typeof Item === "string" ? InventoryGet(C, Item) : Item;
+			if (targetItemAfter) {
+				targetItemAfter.Property ??= {};
+				targetItemAfter.Property.IsDeviousLock = true;
+				(targetItemAfter.Property as Record<string, unknown>).HonestLock = HONEST_LOCK_MARKER;
+				const groupName = targetItemAfter.Asset?.Group?.Name as AssetGroupItemName | undefined;
+				if (C && groupName) {
+					if (C.IsPlayer()) {
+						const parsedOwner = Number(MemberNumber ?? Player.MemberNumber);
+						const ownerId = Number.isInteger(parsedOwner) ? parsedOwner : Player.MemberNumber;
+						registerDeviousPadlockInModStorage(groupName, ownerId);
+						syncStorage();
+					} else if (C.DOGS) {
+						messagesManager.sendPacket("putDeviousPadlock", {
+							groupName,
+							targetMemberNumber: C.MemberNumber
+						}, C.MemberNumber);
+					}
+				}
+			}
+			return ret;
+		}
+		return next(args);
+	});
+
+	hookFunction("ItemPropertiesCompress", HookPriority.ADD_BEHAVIOR, (args, next) => {
+		const item = args[0] as Item | undefined;
+		const result = next(args);
+
+		if (!result || typeof result !== "object") return result;
+
+		if (
+			item?.Property?.IsDeviousLock === true ||
+			(typeof item?.Property?.LockMessage === "string" && item.Property.LockMessage.startsWith("\u200b"))
+		) {
+			(result as Record<string, unknown>).IsDeviousLock = true;
+		}
+		if ((item?.Property as Record<string, unknown> | undefined)?.HonestLock === HONEST_LOCK_MARKER) {
+			(result as Record<string, unknown>).HonestLock = HONEST_LOCK_MARKER;
+		}
+
+		return result;
+	});
+
+	hookFunction("ItemPropertiesDecompress", HookPriority.ADD_BEHAVIOR, (args, next) => {
+		const item = args[0] as Item | undefined;
+		const properties = args[1] as ItemPropertiesMinimized | undefined;
+		const result = next(args);
+
+		if (!item?.Property) return result;
+
+		const lockedBy = item.Property.LockedBy;
+		const isBaseLock =
+			!!lockedBy && Object.values(BasePadlock).includes(lockedBy as BasePadlock);
+
+		if (!isBaseLock) return result;
+
+		const fromPayload = properties != null && (properties as Record<string, unknown>).IsDeviousLock === true;
+		const fromItem = item.Property.IsDeviousLock === true;
+		const fromMarker =
+			typeof item.Property.LockMessage === "string" &&
+			item.Property.LockMessage.startsWith("\u200b");
+
+		if (fromPayload || fromItem || fromMarker) {
+			item.Property.IsDeviousLock = true;
+		}
+
+		const honestFromPayload = properties != null && (properties as Record<string, unknown>).HonestLock === HONEST_LOCK_MARKER;
+		const honestFromItem = (item.Property as Record<string, unknown>).HonestLock === HONEST_LOCK_MARKER;
+		if (honestFromPayload || honestFromItem) {
+			(item.Property as Record<string, unknown>).HonestLock = HONEST_LOCK_MARKER;
+		}
+
+		return result;
+	});
+
+	hookFunction("DialogSetStatus", HookPriority.ADD_BEHAVIOR, (args, next) => {
+		const C = CurrentCharacter!;
+		const [status] = args;
+		if (
+			typeof status === "string" &&
+			status.startsWith("This looks like its locked by a") &&
+			isDeviousLock(InventoryGet(C, C.FocusGroup!.Name), C) &&
+			(C.IsPlayer() || C.DOGS)
+		) {
+			if (C.IsPlayer()) {
+				args[0] = "This looks like its locked by a devious padlock, you are totally helpless :3";
+			} else {
+				args[0] = `This looks like its locked by a devious padlock, ${getNickname(C)} is totally helpless :3`;
 			}
 		}
 		return next(args);
