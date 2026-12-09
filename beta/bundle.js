@@ -1922,13 +1922,6 @@ One of mods you are using is using an old version of SDK. It will work for now b
     ["path", { d: "M12 8h.01" }]
   ];
 
-  // node_modules/.pnpm/lucide@1.29.0/node_modules/lucide/dist/esm/icons/lock-keyhole.mjs
-  var LockKeyhole = [
-    ["circle", { cx: "12", cy: "16", r: "1" }],
-    ["rect", { x: "3", y: "10", width: "18", height: "12", rx: "2" }],
-    ["path", { d: "M7 10V7a5 5 0 0 1 10 0v3" }]
-  ];
-
   // node_modules/.pnpm/lucide@1.29.0/node_modules/lucide/dist/esm/icons/radio.mjs
   var Radio = [
     ["path", { d: "M16.247 7.761a6 6 0 0 1 0 8.478" }],
@@ -8212,8 +8205,10 @@ One of mods you are using is using an old version of SDK. It will work for now b
     syncingClickListener = null;
     memberNumberInputElement = null;
     canEdit = () => this.itemGroupName === void 0 || hasKeyToPadlock(this.itemGroupName, Player, this.target) || this.combinationToUnlock.isCorrect;
+    // Member Numbers can be edited on ALL Base Locks, but only by the lock owner (or wearer's Owner on OwnerPadlock).
+    canEditMemberNumbers = () => this.mode === "edit-sync-config" || Boolean(this.canEdit()) && canManageMemberNumbers(Player, this.target, this.padlockSettings.owner, this.padlockSettings.baseLock);
     commitPendingMemberNumbers() {
-      if (!this.memberNumberInputElement) return;
+      if (!this.memberNumberInputElement || !this.canEditMemberNumbers()) return;
       const raw = this.memberNumberInputElement.value.trim();
       if (!raw) return;
       const parts = raw.split(/[\s,;]+/).filter(Boolean);
@@ -8235,10 +8230,9 @@ One of mods you are using is using an old version of SDK. It will work for now b
     }
     buildCleanUpdateData() {
       this.commitPendingMemberNumbers();
-      return {
+      const data = {
         baseLock: this.padlockSettings.baseLock,
         minimumRole: this.padlockSettings.minimumRole,
-        memberNumbers: [...this.padlockSettings.memberNumbers ?? []],
         note: this.padlockSettings.note,
         preventCheatCommands: this.padlockSettings.preventCheatCommands,
         preventCheatButtons: this.padlockSettings.preventCheatButtons,
@@ -8249,6 +8243,10 @@ One of mods you are using is using an old version of SDK. It will work for now b
           value: this.combinationToLock.value
         } : void 0
       };
+      if (this.canEditMemberNumbers()) {
+        data.memberNumbers = [...this.padlockSettings.memberNumbers ?? []];
+      }
+      return data;
     }
     generalKeyDown(e) {
       if (this.pincodeCombinationInputs.length === 0) return;
@@ -8304,7 +8302,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
       document.querySelectorAll("button").forEach((b) => b.textContent === getText("settings.devious_padlock_editor.remove_padlock") && b.classList.toggle("zcDisabled", !this.combinationToUnlock.isCorrect));
     }
     renderMemberNumbersEditor(container) {
-      const isLockedDisabled = !this.canEdit() || this.padlockSettings.baseLock !== "ExclusivePadlock" /* EXCLUSIVE */;
+      const isLockedDisabled = !this.canEditMemberNumbers();
       container.innerHTML = "";
       container.style.display = "flex";
       container.style.flexDirection = "column";
@@ -8312,7 +8310,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
       container.style.background = isLockedDisabled ? "#f3f4f6" : "#ffffff";
       container.style.border = "2px solid #1f2937";
       container.style.padding = "12px";
-      container.style.gap = "10px";
+      container.style.gap = "8px";
       container.style.overflow = "hidden";
       container.style.fontFamily = CommonGetFontName();
       const headerRow = document.createElement("div");
@@ -8353,7 +8351,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
       const input = document.createElement("input");
       input.type = "text";
       input.inputMode = "numeric";
-      input.placeholder = isLockedDisabled ? "Available only for Exclusive Padlock" : "Enter member number(s) and press Enter...";
+      input.placeholder = isLockedDisabled ? "Only the lock owner can edit member numbers" : "Enter member number(s) and press Enter...";
       input.disabled = isLockedDisabled;
       input.style.flex = "1";
       input.style.minWidth = "0";
@@ -8432,6 +8430,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
       container.appendChild(inputRow);
       const listEl = document.createElement("div");
       listEl.style.flex = "1";
+      listEl.style.minHeight = "90px";
       listEl.style.overflowY = "auto";
       listEl.style.display = "flex";
       listEl.style.flexWrap = "wrap";
@@ -8444,7 +8443,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
       const numbers = this.padlockSettings.memberNumbers ?? [];
       if (numbers.length === 0) {
         const emptyEl = document.createElement("div");
-        emptyEl.textContent = isLockedDisabled ? "Disabled because Base Lock is not set to Exclusive Padlock." : "No member numbers added yet.";
+        emptyEl.textContent = isLockedDisabled ? "Only the lock owner can edit member numbers." : "No member numbers added yet.";
         emptyEl.style.color = "#6b7280";
         emptyEl.style.fontSize = "0.85em";
         emptyEl.style.padding = "4px";
@@ -8489,6 +8488,75 @@ One of mods you are using is using an old version of SDK. It will work for now b
         }
       }
       container.appendChild(listEl);
+      const roomHeader = document.createElement("div");
+      roomHeader.style.display = "flex";
+      roomHeader.style.alignItems = "center";
+      roomHeader.style.justifyContent = "space-between";
+      roomHeader.style.fontSize = "0.82em";
+      roomHeader.style.fontWeight = "bold";
+      roomHeader.style.color = "#374151";
+      roomHeader.style.marginTop = "2px";
+      roomHeader.textContent = isLockedDisabled ? "Players in room:" : "Players in room (click to add/remove):";
+      container.appendChild(roomHeader);
+      const roomBox = document.createElement("div");
+      roomBox.style.maxHeight = "145px";
+      roomBox.style.minHeight = "68px";
+      roomBox.style.overflowY = "auto";
+      roomBox.style.display = "flex";
+      roomBox.style.flexWrap = "wrap";
+      roomBox.style.alignContent = "flex-start";
+      roomBox.style.gap = "6px";
+      roomBox.style.padding = "6px";
+      roomBox.style.border = "1px solid #d1d5db";
+      roomBox.style.borderRadius = "4px";
+      roomBox.style.background = isLockedDisabled ? "#e5e7eb" : "#f3f4f6";
+      const roomPlayers = Array.isArray(ChatRoomCharacter) ? ChatRoomCharacter.filter(
+        (c) => typeof c?.MemberNumber === "number" && Number.isInteger(c.MemberNumber) && c.MemberNumber >= 0
+      ) : [];
+      if (roomPlayers.length === 0) {
+        const noRoomEl = document.createElement("div");
+        noRoomEl.textContent = "Not currently in a chat room.";
+        noRoomEl.style.color = "#6b7280";
+        noRoomEl.style.fontSize = "0.82em";
+        noRoomEl.style.padding = "4px";
+        roomBox.appendChild(noRoomEl);
+      } else {
+        const selectedSet = new Set(numbers);
+        for (const roomChar of roomPlayers) {
+          const memNum = roomChar.MemberNumber;
+          const isAdded = selectedSet.has(memNum);
+          const roleTag = this.mode === "inspect-padlock" && this.target?.MemberNumber === memNum ? " [Wearer]" : roomChar.IsPlayer() ? " [You]" : "";
+          const pillBtn = document.createElement("button");
+          pillBtn.type = "button";
+          pillBtn.disabled = isLockedDisabled;
+          pillBtn.textContent = `${isAdded ? "\u2713" : "+"} ${getNickname(roomChar)} (${memNum})${roleTag}`;
+          pillBtn.style.padding = "5px 10px";
+          pillBtn.style.borderRadius = "999px";
+          pillBtn.style.border = isAdded ? "1.5px solid #047857" : "1.5px solid #9ca3af";
+          pillBtn.style.background = isAdded ? "#d1fae5" : "#ffffff";
+          pillBtn.style.color = isAdded ? "#065f46" : "#111827";
+          pillBtn.style.fontSize = "0.82em";
+          pillBtn.style.fontWeight = isAdded ? "bold" : "normal";
+          pillBtn.style.cursor = isLockedDisabled ? "not-allowed" : "pointer";
+          pillBtn.style.opacity = isLockedDisabled ? "0.65" : "1";
+          if (!isLockedDisabled) {
+            pillBtn.addEventListener("click", (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              const nextSet = new Set(this.padlockSettings.memberNumbers ?? []);
+              if (nextSet.has(memNum)) {
+                nextSet.delete(memNum);
+              } else {
+                nextSet.add(memNum);
+              }
+              this.padlockSettings.memberNumbers = [...nextSet];
+              this.renderMemberNumbersEditor(container);
+            });
+          }
+          roomBox.appendChild(pillBtn);
+        }
+      }
+      container.appendChild(roomBox);
     }
     constructor(args) {
       super();
@@ -8581,7 +8649,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
             }
           } else {
             this.commitPendingMemberNumbers();
-            const { item, owner, combination, lockTag, ...rest } = this.padlockSettings;
+            const { item, owner, combination, lockTag, lockedAt, ...rest } = this.padlockSettings;
             const profile = {
               ...rest,
               name: this.currentSyncConfigName,
@@ -8590,9 +8658,10 @@ One of mods you are using is using an old version of SDK. It will work for now b
                 value: this.combinationToLock.value
               }
             };
-            const configIndex = (modStorage.deviousPadlock.profiles ?? []).findIndex((c) => c.name === this.currentSyncConfigName);
+            modStorage.deviousPadlock.profiles ??= [];
+            const configIndex = modStorage.deviousPadlock.profiles.findIndex((c) => c.name === this.currentSyncConfigName);
             if (configIndex === -1) {
-              modStorage.deviousPadlock.profiles?.push(profile);
+              modStorage.deviousPadlock.profiles.push(profile);
             } else {
               modStorage.deviousPadlock.profiles[configIndex] = profile;
             }
@@ -8626,10 +8695,20 @@ One of mods you are using is using an old version of SDK. It will work for now b
               }).style.textAlign = "center";
               this.createText({
                 text: getText("settings.devious_padlock_editor.member_number_on_padlock") + " " + this.padlockSettings.owner,
-                width: 800,
+                width: 900,
                 x: 100,
-                y: 400
+                y: 340
               });
+              if (this.mode === "inspect-padlock") {
+                const lockedOnDate = this.padlockSettings.lockedAt ? new Date(this.padlockSettings.lockedAt) : null;
+                const lockedOnText = lockedOnDate && !Number.isNaN(lockedOnDate.getTime()) ? lockedOnDate.toUTCString() : "Unknown";
+                this.createText({
+                  text: `Locked on: ${lockedOnText}`,
+                  width: 900,
+                  x: 100,
+                  y: 405
+                });
+              }
               this.createText({
                 x: 100,
                 y: 480,
@@ -8673,7 +8752,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
                     modStorage.deviousPadlock.profiles ??= [];
                     const configIndex = modStorage.deviousPadlock.profiles.findIndex((c) => c.name === result);
                     if (configIndex !== -1 && await dialogsManager.confirm({ message: getText("dialogs.confirm_profile_overwriting") }) === false) return;
-                    const { owner, item, combination, lockTag, ...rest } = cloneDeep_default(this.padlockSettings);
+                    const { owner, item, combination, lockTag, lockedAt, ...rest } = cloneDeep_default(this.padlockSettings);
                     const syncConfig = {
                       name: result,
                       ...rest
@@ -8922,7 +9001,6 @@ One of mods you are using is using an old version of SDK. It will work for now b
                 onChange: (value) => {
                   this.padlockSettings.baseLock = value;
                   this.padlockSettings.minimumRole = basePadlockMinimumRole(value, this.padlockSettings.minimumRole);
-                  if (value !== "ExclusivePadlock" /* EXCLUSIVE */) this.padlockSettings.memberNumbers = [];
                 },
                 isDisabled: (value) => {
                   if (this.mode === "edit-sync-config") return false;
@@ -8976,9 +9054,9 @@ One of mods you are using is using an old version of SDK. It will work for now b
               });
               const memberNumbersContainer = this.createContainer({
                 x: 100,
-                y: 425,
+                y: 380,
                 width: 800,
-                height: 500
+                height: 555
               });
               this.renderMemberNumbersEditor(memberNumbersContainer);
               this.createText({
@@ -8994,8 +9072,8 @@ One of mods you are using is using an old version of SDK. It will work for now b
                 x: 1e3,
                 y: 450,
                 width: 900,
-                height: 175,
-                text: getText("settings.devious_padlock_editor.member_numbers_description"),
+                height: 215,
+                text: "Add specific member numbers (or tap players currently in the room) who receive keyholder access to unlock and configure this item \u2014 supported on all Base Locks (including Owner & Lovers locks for DOGS users). Only the lock owner can edit this list.",
                 withBackground: true,
                 padding: 2
               });
@@ -9015,7 +9093,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
               });
               this.drawPolylineArrow({
                 points: [
-                  { x: 1450, y: 650 },
+                  { x: 1450, y: 690 },
                   { x: 1450, y: 800 },
                   { x: 925, y: 800 }
                 ]
@@ -9055,7 +9133,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
                 }
               });
               this.createCheckbox({
-                text: "Prevent cheat mod buttons & bypasses",
+                text: "Prevent cheat mod buttons & bypasses (e.g. UltraBC, BCC)",
                 x: 100,
                 y: 300,
                 width: 950,
@@ -9066,7 +9144,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
                 }
               });
               this.createText({
-                text: "Extra protection on top of automatic lock reapplying (reapply always stays enabled). Blocks unauthorized release, unlock, item-swap, outfit-override, and force-leave bypasses from external mods while keeping official safewords and keyholders working normally.",
+                text: "Extra protection on top of automatic lock reapplying (reapply always stays enabled). Blocks unauthorized release, unlock, item-removal, item-replacement, outfit-override, and force-leave bypasses from external cheat mods (such as UltraBC and BCC) \u2014 both on yourself and on other players \u2014 while keeping official Bondage Club safewords and keyholders working normally.",
                 x: 100,
                 y: 400,
                 width: 950,
@@ -9111,7 +9189,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
               window.addEventListener("click", this.syncingClickListener);
               this.saveButtonElement.style.display = "none";
               this.syncingSelectedProfileName = getText("settings.devious_padlock_editor.current_config");
-              const { item, owner, lockTag, ...rest } = this.padlockSettings;
+              const { item, owner, lockTag, lockedAt, ...rest } = this.padlockSettings;
               this.syncingSelectedProfile ??= {
                 padlockSettings: cloneDeep_default(rest)
               };
@@ -9229,7 +9307,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
                 ],
                 onChange: async (configName) => {
                   if (configName === getText("settings.devious_padlock_editor.current_config") || configName === "Current Config") {
-                    const { item: _item, owner: _owner, lockTag: _lockTag, ...currentRest } = this.padlockSettings;
+                    const { item: _item, owner: _owner, lockTag: _lockTag, lockedAt: _lockedAt, ...currentRest } = this.padlockSettings;
                     this.syncingSelectedProfile.padlockSettings = cloneDeep_default(currentRest);
                     this.syncingSelectedProfile.settings = void 0;
                     this.syncingSelectedProfileName = configName;
@@ -9827,14 +9905,6 @@ One of mods you are using is using an old version of SDK. It will work for now b
     BasePadlock2["LOVERS"] = "LoversPadlock";
     return BasePadlock2;
   })(BasePadlock || {});
-  var PutPadlockMinimumRole = /* @__PURE__ */ ((PutPadlockMinimumRole3) => {
-    PutPadlockMinimumRole3[PutPadlockMinimumRole3["PUBLIC"] = 3] = "PUBLIC";
-    PutPadlockMinimumRole3[PutPadlockMinimumRole3["FRIEND"] = 0] = "FRIEND";
-    PutPadlockMinimumRole3[PutPadlockMinimumRole3["WHITELIST"] = 1] = "WHITELIST";
-    PutPadlockMinimumRole3[PutPadlockMinimumRole3["LOVER"] = 2] = "LOVER";
-    PutPadlockMinimumRole3[PutPadlockMinimumRole3["OWNER"] = 4] = "OWNER";
-    return PutPadlockMinimumRole3;
-  })(PutPadlockMinimumRole || {});
   var KeyHolderMinimumRole = /* @__PURE__ */ ((KeyHolderMinimumRole2) => {
     KeyHolderMinimumRole2[KeyHolderMinimumRole2["EVERYONE_EXCEPT_WEARER"] = 0] = "EVERYONE_EXCEPT_WEARER";
     KeyHolderMinimumRole2[KeyHolderMinimumRole2["FRIEND"] = 4] = "FRIEND";
@@ -9870,6 +9940,31 @@ One of mods you are using is using an old version of SDK. It will work for now b
     } finally {
       dogsInternalActionDepth--;
     }
+  }
+  function hasActiveDeviousPadlocksOnPlayer() {
+    const itemGroups = modStorage.deviousPadlock?.itemGroups;
+    if (!itemGroups) return false;
+    return Object.keys(itemGroups).length > 0;
+  }
+  function isImmersiveLockActive() {
+    return Boolean(modStorage.deviousPadlock?.state) && Boolean(modStorage.deviousPadlock?.immersive) && hasActiveDeviousPadlocksOnPlayer();
+  }
+  function canManageMemberNumbers(actor, wearer, padlockOwner, baseLock) {
+    if (actor.MemberNumber === padlockOwner) return true;
+    if (baseLock === "OwnerPadlock" /* OWNER */ && wearer.IsOwnedByCharacter(actor)) return true;
+    return false;
+  }
+  function canBypassBaseLockRestrictionForItem(item, lockType) {
+    if (!item?.Asset) return false;
+    if (lockType === "owner" && item.Asset.OwnerOnly) return false;
+    if (lockType === "lover" && item.Asset.LoverOnly) return false;
+    const target = CurrentCharacter;
+    if (!target || !target.IsPlayer() && !target.DOGS) return false;
+    const groupName = item.Asset.Group?.Name;
+    if (!groupName) return false;
+    if (InventoryGet(target, groupName) !== item) return false;
+    if (!isDeviousLock(item, target)) return false;
+    return hasKeyToPadlock(groupName, Player, target);
   }
   var goldenDogsBadgeCanvas = null;
   var outdatedDogsBadgeCanvas = null;
@@ -10499,7 +10594,8 @@ One of mods you are using is using an old version of SDK. It will work for now b
     const lockDef = {
       item: getSavedItemData(currentItem),
       owner: ownerId,
-      lockTag: HONEST_LOCK_MARKER
+      lockTag: HONEST_LOCK_MARKER,
+      lockedAt: (/* @__PURE__ */ new Date()).toISOString()
     };
     const lockedBy = currentItem?.Property?.LockedBy;
     if (lockedBy && lockedBy !== "ExclusivePadlock" /* EXCLUSIVE */ && Object.values(BasePadlock).includes(lockedBy)) {
@@ -10743,7 +10839,8 @@ One of mods you are using is using an old version of SDK. It will work for now b
           ...getSyncConfigOfItemGroup(target, groupName),
           item: entry.item,
           owner: entry.owner,
-          lockTag: entry.lockTag
+          lockTag: entry.lockTag,
+          lockedAt: entry.lockedAt
         };
       }
       return entry;
@@ -10755,7 +10852,8 @@ One of mods you are using is using an old version of SDK. It will work for now b
         ...getSyncConfigOfItemGroup(target, groupName),
         item: remoteEntry.item,
         owner: remoteEntry.owner,
-        lockTag: remoteEntry.lockTag
+        lockTag: remoteEntry.lockTag,
+        lockedAt: remoteEntry.lockedAt
       };
     }
     return remoteEntry;
@@ -10784,9 +10882,6 @@ One of mods you are using is using an old version of SDK. It will work for now b
     if (settings.minimumRole !== void 0 && canSetKeyHolderMinimumRole(from, Player, settings.minimumRole)) {
       data.minimumRole = settings.minimumRole;
     }
-    if (settings.memberNumbers !== void 0) {
-      data.memberNumbers = sanitizeMemberNumbers(settings.memberNumbers);
-    }
     if (settings.unlockTime !== void 0) {
       data.unlockTime = settings.unlockTime.trim();
     }
@@ -10807,8 +10902,8 @@ One of mods you are using is using an old version of SDK. It will work for now b
     if (data.baseLock !== void 0 || data.minimumRole !== void 0) {
       data.minimumRole = basePadlockMinimumRole(baseLock, data.minimumRole ?? currentPadlockSettings.minimumRole);
     }
-    if (baseLock !== "ExclusivePadlock" /* EXCLUSIVE */ && (data.baseLock !== void 0 || settings.memberNumbers !== void 0)) {
-      data.memberNumbers = [];
+    if (settings.memberNumbers !== void 0 && canManageMemberNumbers(from, Player, padlockOwner, baseLock)) {
+      data.memberNumbers = sanitizeMemberNumbers(settings.memberNumbers);
     }
     return { valid: true, data };
   }
@@ -11382,9 +11477,13 @@ One of mods you are using is using an old version of SDK. It will work for now b
         }
         const groupedByConfig = [];
         for (const groupName of data.groupNames) {
+          const existingBefore = getPadlockSettings(Player, groupName);
           const result = await validatePadlockSettingsUpdate(sender, data.settings, groupName);
           if (!result.valid) continue;
           const validatedSyncConfig = await buildValidatedSyncConfig(result.data);
+          if (validatedSyncConfig.memberNumbers === void 0 && existingBefore?.memberNumbers?.length) {
+            validatedSyncConfig.memberNumbers = [...existingBefore.memberNumbers];
+          }
           const existingBucket = groupedByConfig.find((bucket) => isEqual_default(bucket.config, validatedSyncConfig));
           if (existingBucket) {
             existingBucket.groups.push(groupName);
@@ -11450,6 +11549,20 @@ One of mods you are using is using an old version of SDK. It will work for now b
       }
       return next(args);
     });
+    safeHookOptional("InventoryOwnerOnlyItem", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
+      const item = args[0];
+      if (canBypassBaseLockRestrictionForItem(item, "owner")) {
+        return false;
+      }
+      return next(args);
+    });
+    safeHookOptional("InventoryLoverOnlyItem", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
+      const item = args[0];
+      if (canBypassBaseLockRestrictionForItem(item, "lover")) {
+        return false;
+      }
+      return next(args);
+    });
     hookFunction("InventoryUnlock", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
       const [target, itemOrGroupName] = args;
       const item = typeof itemOrGroupName === "string" ? InventoryGet(target, itemOrGroupName) : itemOrGroupName;
@@ -11465,7 +11578,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
         }
         if (target?.IsPlayer() && item?.Asset?.Group?.Name) {
           const groupName = item.Asset.Group.Name;
-          if (modStorage.deviousPadlock?.itemGroups?.[groupName] && hasKeyToPadlock(groupName, Player, Player)) {
+          if (modStorage.deviousPadlock?.itemGroups?.[groupName] && (hasKeyToPadlock(groupName, Player, Player) || safewordActiveDepth > 0)) {
             delete modStorage.deviousPadlock.itemGroups[groupName];
             unsyncItemGroups([groupName], false);
             syncStorage();
@@ -11942,9 +12055,6 @@ One of mods you are using is using an old version of SDK. It will work for now b
     ) ?? "ExclusivePadlock" /* EXCLUSIVE */;
     config.baseLock = baseLock;
     config.minimumRole = normalizeMinimumRole(baseLock, config.minimumRole);
-    if (baseLock !== "ExclusivePadlock" /* EXCLUSIVE */) {
-      config.memberNumbers = [];
-    }
     if (withItemData && config.item && typeof config.item === "object") {
       config.item.property ??= {};
       config.item.property.LockedBy = baseLock;
@@ -11965,6 +12075,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
         owner: entry.owner
       };
       if (entry.lockTag) compactEntry.lockTag = entry.lockTag;
+      if (entry.lockedAt) compactEntry.lockedAt = entry.lockedAt;
       if (entry.baseLock) compactEntry.baseLock = entry.baseLock;
       if (entry.minimumRole !== void 0) compactEntry.minimumRole = entry.minimumRole;
       if (Array.isArray(entry.memberNumbers) && entry.memberNumbers.length > 0) {
@@ -11983,6 +12094,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
       misc: {},
       deviousPadlock: {
         state: modStorage.deviousPadlock?.state,
+        immersive: modStorage.deviousPadlock?.immersive,
         putMinimumRole: modStorage.deviousPadlock?.putMinimumRole,
         synced: modStorage.deviousPadlock?.synced,
         itemGroups: publicItemGroups
@@ -12123,14 +12235,21 @@ One of mods you are using is using an old version of SDK. It will work for now b
   var slavery_default = "data:image/png;base64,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";
 
   // src/subscreens/deviousPadlockSubscreen.ts
-  var putPadlockMinimumRolesNames = {
+  var putMinimumRolesOrder = [
+    3 /* PUBLIC */,
+    0 /* FRIEND */,
+    1 /* WHITELIST */,
+    2 /* LOVER */,
+    4 /* OWNER */
+  ];
+  var putMinimumRolesNames = {
     [3 /* PUBLIC */]: () => getText("common.minimum_roles.public"),
     [0 /* FRIEND */]: () => getText("common.minimum_roles.friend"),
     [1 /* WHITELIST */]: () => getText("common.minimum_roles.whitelist"),
     [2 /* LOVER */]: () => getText("common.minimum_roles.lover"),
     [4 /* OWNER */]: () => getText("common.minimum_roles.owner")
   };
-  var DeviousPadlockSubscreen = class extends BaseSubscreen {
+  var DeviousPadlockSubscreen = class _DeviousPadlockSubscreen extends BaseSubscreen {
     get name() {
       return getText("common.devious_padlock");
     }
@@ -12138,54 +12257,70 @@ One of mods you are using is using an old version of SDK. It will work for now b
       return getText("common.devious_padlock");
     }
     get buttonIcon() {
-      return createElement(LockKeyhole);
+      return devious_padlock_default;
     }
     onLoad() {
+      const immersiveLocked = isImmersiveLockActive();
       this.createCheckbox({
-        text: getText("settings.enabled"),
-        x: 100,
-        y: 300,
-        isChecked: !!modStorage.deviousPadlock.state,
-        onChange() {
+        text: "Enable Devious Padlocks",
+        x: 150,
+        y: 220,
+        width: 850,
+        isChecked: Boolean(modStorage.deviousPadlock?.state),
+        isDisabled: () => isImmersiveLockActive(),
+        onChange: () => {
+          if (isImmersiveLockActive()) return;
           modStorage.deviousPadlock.state = !modStorage.deviousPadlock.state;
+          syncStorage();
+          this.setSubscreen(new _DeviousPadlockSubscreen());
+        }
+      });
+      this.createCheckbox({
+        text: "Immersive mode (prevent disabling while locked)",
+        x: 150,
+        y: 320,
+        width: 950,
+        isChecked: Boolean(modStorage.deviousPadlock?.immersive),
+        isDisabled: () => isImmersiveLockActive(),
+        onChange: () => {
+          if (isImmersiveLockActive()) return;
+          modStorage.deviousPadlock.immersive = !modStorage.deviousPadlock.immersive;
+          syncStorage();
+          this.setSubscreen(new _DeviousPadlockSubscreen());
         }
       });
       this.createText({
-        text: getText("settings.devious_padlock.minimum_role_to_put_padlock"),
-        x: 100,
-        y: 420,
-        width: 600,
-        height: 50
-      }).style.textAlign = "center";
-      this.createBackNextButton({
-        x: 100,
-        y: 485,
-        width: 600,
-        height: 80,
-        currentIndex: Object.values(PutPadlockMinimumRole).slice(Object.values(PutPadlockMinimumRole).length / 2).indexOf(modStorage.deviousPadlock.putMinimumRole ?? 3 /* PUBLIC */),
-        items: Object.values(PutPadlockMinimumRole).slice(Object.values(PutPadlockMinimumRole).length / 2).map((r) => {
-          return [putPadlockMinimumRolesNames[r](), r];
-        }),
-        onChange(value) {
-          modStorage.deviousPadlock.putMinimumRole = value;
-        }
-      });
-      this.createText({
-        text: getText("settings.devious_padlock.description"),
-        x: 900,
-        y: 250,
-        width: 800,
+        text: immersiveLocked ? "Immersive mode is currently active: you cannot disable Devious Padlocks or turn off Immersive mode until all active Devious Padlocks are unlocked (or released via Bondage Club's official safeword)." : "Optional: When enabled, the 'Enable Devious Padlocks' toggle and this setting are locked while you are wearing at least one active Devious Padlock. Both automatically unlock once all Devious Padlocks are removed.",
+        x: 150,
+        y: 410,
+        width: 1150,
         withBackground: true,
+        color: immersiveLocked ? "red" : void 0,
         padding: 2
       });
       this.createText({
-        text: getText("settings.devious_padlock.escape_tip"),
-        x: 900,
-        y: 700,
-        width: 800,
-        fontSize: 2.5,
-        padding: 2
+        text: "Minimum role to put Devious Padlocks on you:",
+        x: 150,
+        y: 620,
+        width: 900
       });
+      const currentRole = modStorage.deviousPadlock?.putMinimumRole ?? 3 /* PUBLIC */;
+      const currentRoleIndex = Math.max(0, putMinimumRolesOrder.indexOf(currentRole));
+      this.createBackNextButton({
+        x: 150,
+        y: 690,
+        width: 800,
+        height: 80,
+        currentIndex: currentRoleIndex,
+        items: putMinimumRolesOrder.map((role) => [putMinimumRolesNames[role](), role]),
+        onChange: (value) => {
+          modStorage.deviousPadlock.putMinimumRole = value;
+          syncStorage();
+        }
+      });
+    }
+    onExit() {
+      syncStorage();
     }
   };
 
@@ -13102,9 +13237,18 @@ One of mods you are using is using an old version of SDK. It will work for now b
   };
 
   // src/index.ts
-  var MOD_VERSION = "Experimental 1.02";
+  var MOD_VERSION = "Experimental 1.03-beta";
   var MY_GITHUB_REPO_URL = "https://github.com/AdyaAagni/Devious-Obligate-Great-Stuff";
   var CHANGELOG_ENTRIES = [
+    {
+      title: "Experimental 1.03-beta",
+      items: [
+        "Added a 'Players in room' quick-select list inside the Key Holders tab so you can add or remove present players with a single click/tap.",
+        "Enabled Member Numbers on ALL Base Locks (Exclusive, Lovers, and Owner), manageable strictly by the lock owner (or the wearer's Owner on Owner Padlocks) \u2014 allowing authorized DOGS members to unlock and configure locked items (such as Chastity Belts) while non-DOGS players remain natively blocked.",
+        "Added an optional Immersive Mode checkbox in the Devious Padlock settings menu that locks the Enable switch while wearing an active Devious Padlock (official BC safewords remain supported).",
+        "Added a 'Locked on: <GMT timestamp>' line to the General tab showing when the padlock was placed."
+      ]
+    },
     {
       title: "Experimental 1.02",
       items: [
@@ -13112,7 +13256,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
         "Fixed an issue where outfits with many Devious Padlocks (e.g. BCX item imports) failed to sync properly by drastically reducing room sync payload size.",
         "Strengthened anti-cheat protection against external mods, covering direct packet bypasses, silent tampering, and unauthorized attempts to free other players.",
         "Expanded the blocked cheat command list and clarified in the Advanced tab that automatic lock reapplying always stays enabled.",
-        "Added a subtle golden Devious Padlock badge above DOGS users in chat rooms (positioned cleanly below BCX with a version tooltip on hover, toggleable in the DOGS main menu)."
+        "Added a subtle golden Devious Padlock badge above DOGS users in chat rooms (red for outdated versions, hover or tap on tablets for version tooltip)."
       ]
     },
     {
@@ -13449,7 +13593,6 @@ lucide/dist/esm/icons/external-link.mjs:
 lucide/dist/esm/icons/git-pull-request.mjs:
 lucide/dist/esm/icons/heart.mjs:
 lucide/dist/esm/icons/info.mjs:
-lucide/dist/esm/icons/lock-keyhole.mjs:
 lucide/dist/esm/icons/radio.mjs:
 lucide/dist/esm/icons/rotate-ccw.mjs:
 lucide/dist/esm/icons/save.mjs:
