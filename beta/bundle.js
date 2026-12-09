@@ -1441,6 +1441,41 @@ One of mods you are using is using an old version of SDK. It will work for now b
     }
   };
 
+  // node_modules/.pnpm/zois-core@2.2.1/node_modules/zois-core/dist/shard-modules/typeModule.js
+  function type(element, duration) {
+    if (!element) {
+      throw new Error("Element not found");
+    }
+    const endValue = element.textContent;
+    element.textContent = "\xA0";
+    element.classList.add("zcCursor");
+    let startTime;
+    let animationFrameId;
+    const animate = (timestamp) => {
+      if (!startTime) startTime = timestamp;
+      const elapsed = timestamp - startTime;
+      let progress = Math.min(elapsed / duration, 1);
+      const currentValue = endValue.slice(0, parseInt(endValue.length * progress));
+      if (currentValue.trim() !== "") element.textContent = currentValue;
+      if (progress < 1) {
+        animationFrameId = requestAnimationFrame(animate);
+      } else {
+        setTimeout(() => element.classList.remove("zcCursor"), duration / endValue.length);
+      }
+    };
+    animationFrameId = requestAnimationFrame(animate);
+  }
+  var TypeModule = class extends ShardModule {
+    constructor(props) {
+      super();
+      this.props = props;
+    }
+    props;
+    effect(context, target) {
+      type(target, this.props.duration);
+    }
+  };
+
   // node_modules/.pnpm/zois-core@2.2.1/node_modules/zois-core/dist/shard-modules/styleModule.js
   var StyleModule = class extends ShardModule {
     constructor(style) {
@@ -3578,9 +3613,9 @@ One of mods you are using is using an old version of SDK. It will work for now b
     eventBus?.on("zois-core:coreSettingsChanged", update);
     return container;
   }
-  function getToastIcon(type, theme) {
+  function getToastIcon(type2, theme) {
     let icon;
-    switch (type) {
+    switch (type2) {
       case "info":
         icon = createElement(Info);
         icon.style.fill = theme ? theme.iconFillColor : "rgb(68, 70, 202)";
@@ -3615,15 +3650,15 @@ One of mods you are using is using an old version of SDK. It will work for now b
     icon.style.cssText += `flex-shink: 0; width: 1.65em; height: 1.65em;`;
     return icon;
   }
-  function createToast({ title, message, type, duration, theme, id }) {
+  function createToast({ title, message, type: type2, duration, theme, id }) {
     const pos = window.ZOIS_CORE.getSettings().toasts?.position ?? "bottom-left";
-    const backgroundColor = theme ? theme.backgroundColor : type === "success" ? "rgb(122, 213, 162)" : type === "warning" ? "rgb(244, 220, 147)" : type === "error" ? "rgb(255, 163, 163)" : "rgb(148, 178, 217)";
-    const textColor = theme ? theme.titleColor : type === "info" || type === "spinner" ? "rgb(0, 2, 125)" : type === "success" ? "#244428" : type === "error" ? "rgb(128, 22, 22)" : "rgb(100, 74, 16)";
+    const backgroundColor = theme ? theme.backgroundColor : type2 === "success" ? "rgb(122, 213, 162)" : type2 === "warning" ? "rgb(244, 220, 147)" : type2 === "error" ? "rgb(255, 163, 163)" : "rgb(148, 178, 217)";
+    const textColor = theme ? theme.titleColor : type2 === "info" || type2 === "spinner" ? "rgb(0, 2, 125)" : type2 === "success" ? "#244428" : type2 === "error" ? "rgb(128, 22, 22)" : "rgb(100, 74, 16)";
     const progressBarColor = theme ? theme.progressBarColor : "#00000014";
     const toastContainer = document.querySelector(".zcToastsContainer") ?? createToastsContainer();
     const toast = document.createElement("div");
     toast.classList.add("zcToast");
-    toast.setAttribute("data-zc-toast-type", type);
+    toast.setAttribute("data-zc-toast-type", type2);
     toast.setAttribute("data-zc-toast-id", id);
     const update = () => {
       const canvasWidth = MainCanvas.canvas.clientWidth;
@@ -3632,7 +3667,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
       toast.style.cssText = `width: 100%; font-size: ${2.85 * scaleFactor}px; padding: ${1 * scaleFactor}px; background: ${backgroundColor}; border: 1px solid #555;`;
       toast.style.animation = `${pos.includes("left") ? "zcSlideInFromLeft" : "zcSlideInFromRight"} 0.3s ease-out forwards`;
     };
-    if (type !== "spinner") {
+    if (type2 !== "spinner") {
       const progressBar = document.createElement("div");
       progressBar.classList.add("zcToast-ProgressBar");
       progressBar.style.cssText = `animation: zcToast-progress ${duration}ms linear 0s 1 alternate none; position: absolute; top: 0; left: 0; height: 100%; border-radius: 4px; background: ${progressBarColor};`;
@@ -3658,7 +3693,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
     }
     _message.textContent = message;
     textContainer.append(_message);
-    toast.append(getToastIcon(type, theme), textContainer);
+    toast.append(getToastIcon(type2, theme), textContainer);
     window.addEventListener("resize", update);
     toastContainer.append(toast);
     update();
@@ -3672,7 +3707,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
     generateToastId() {
       return crypto.randomUUID();
     }
-    process({ title, message, duration, type, id, theme }) {
+    process({ title, message, duration, type: type2, id, theme }) {
       const coreSettings2 = window.ZOIS_CORE.getSettings();
       if (coreSettings2.toasts?.blacklist?.enabled && coreSettings2.toasts.blacklist.content?.length !== 0) {
         if (coreSettings2.toasts.blacklist.content?.some((v) => {
@@ -3689,7 +3724,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
           title,
           message,
           duration,
-          type
+          type: type2
         });
       } else {
         createToast({
@@ -3697,7 +3732,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
           title,
           message,
           duration,
-          type,
+          type: type2,
           theme
         });
       }
@@ -4797,9 +4832,9 @@ One of mods you are using is using an old version of SDK. It will work for now b
                 subValue = value[valueKey];
               }
             }
-            var type = void 0, isSubValueMap = subValue instanceof Map;
+            var type2 = void 0, isSubValueMap = subValue instanceof Map;
             if (targetType && isMap2) {
-              type = targetType;
+              type2 = targetType;
             } else if (targetType) {
               var metadata_1 = defaultMetadataStorage.findTypeMetadata(targetType, propertyName);
               if (metadata_1) {
@@ -4808,12 +4843,12 @@ One of mods you are using is using an old version of SDK. It will work for now b
                 if (metadata_1.options && metadata_1.options.discriminator && metadata_1.options.discriminator.property && metadata_1.options.discriminator.subTypes) {
                   if (!(value[valueKey] instanceof Array)) {
                     if (this_1.transformationType === TransformationType.PLAIN_TO_CLASS) {
-                      type = metadata_1.options.discriminator.subTypes.find(function(subType) {
+                      type2 = metadata_1.options.discriminator.subTypes.find(function(subType) {
                         if (subValue && subValue instanceof Object && metadata_1.options.discriminator.property in subValue) {
                           return subType.name === subValue[metadata_1.options.discriminator.property];
                         }
                       });
-                      type === void 0 ? type = newType : type = type.value;
+                      type2 === void 0 ? type2 = newType : type2 = type2.value;
                       if (!metadata_1.options.keepDiscriminatorProperty) {
                         if (subValue && subValue instanceof Object && metadata_1.options.discriminator.property in subValue) {
                           delete subValue[metadata_1.options.discriminator.property];
@@ -4821,7 +4856,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
                       }
                     }
                     if (this_1.transformationType === TransformationType.CLASS_TO_CLASS) {
-                      type = subValue.constructor;
+                      type2 = subValue.constructor;
                     }
                     if (this_1.transformationType === TransformationType.CLASS_TO_PLAIN) {
                       if (subValue) {
@@ -4831,22 +4866,22 @@ One of mods you are using is using an old version of SDK. It will work for now b
                       }
                     }
                   } else {
-                    type = metadata_1;
+                    type2 = metadata_1;
                   }
                 } else {
-                  type = newType;
+                  type2 = newType;
                 }
                 isSubValueMap = isSubValueMap || metadata_1.reflectedType === Map;
               } else if (this_1.options.targetMaps) {
                 this_1.options.targetMaps.filter(function(map) {
                   return map.target === targetType && !!map.properties[propertyName];
                 }).forEach(function(map) {
-                  return type = map.properties[propertyName];
+                  return type2 = map.properties[propertyName];
                 });
               } else if (this_1.options.enableImplicitConversion && this_1.transformationType === TransformationType.PLAIN_TO_CLASS) {
                 var reflectedType = Reflect.getMetadata("design:type", targetType.prototype, propertyName);
                 if (reflectedType) {
-                  type = reflectedType;
+                  type2 = reflectedType;
                 }
               }
             }
@@ -4865,12 +4900,12 @@ One of mods you are using is using an old version of SDK. It will work for now b
                 finalValue = value[transformKey];
                 finalValue = this_1.applyCustomTransformations(finalValue, targetType, transformKey, value, this_1.transformationType);
                 finalValue = value[transformKey] === finalValue ? subValue : finalValue;
-                finalValue = this_1.transform(subSource, finalValue, type, arrayType_1, isSubValueMap, level + 1);
+                finalValue = this_1.transform(subSource, finalValue, type2, arrayType_1, isSubValueMap, level + 1);
               } else {
                 if (subValue === void 0 && this_1.options.exposeDefaultValues) {
                   finalValue = newValue[newValueKey];
                 } else {
-                  finalValue = this_1.transform(subSource, subValue, type, arrayType_1, isSubValueMap, level + 1);
+                  finalValue = this_1.transform(subSource, subValue, type2, arrayType_1, isSubValueMap, level + 1);
                   finalValue = this_1.applyCustomTransformations(finalValue, targetType, transformKey, value, this_1.transformationType);
                 }
               }
@@ -5446,11 +5481,11 @@ One of mods you are using is using an old version of SDK. It will work for now b
     (function() {
       function ValidationTypes2() {
       }
-      ValidationTypes2.isValid = function(type) {
+      ValidationTypes2.isValid = function(type2) {
         var _this = this;
-        return type !== "isValid" && type !== "getMessage" && Object.keys(this).map(function(key) {
+        return type2 !== "isValid" && type2 !== "getMessage" && Object.keys(this).map(function(key) {
           return _this[key];
-        }).indexOf(type) !== -1;
+        }).indexOf(type2) !== -1;
       };
       ValidationTypes2.CUSTOM_VALIDATION = "customValidation";
       ValidationTypes2.NESTED_VALIDATION = "nestedValidation";
@@ -5682,21 +5717,21 @@ One of mods you are using is using an old version of SDK. It will work for now b
               if (isPromise2(validatedValue)) {
                 var promise = validatedValue.then(function(isValid) {
                   if (!isValid) {
-                    var _a2 = __read2(_this.createValidationError(object, value, metadata, customConstraintMetadata), 2), type2 = _a2[0], message2 = _a2[1];
-                    error.constraints[type2] = message2;
+                    var _a2 = __read2(_this.createValidationError(object, value, metadata, customConstraintMetadata), 2), type3 = _a2[0], message2 = _a2[1];
+                    error.constraints[type3] = message2;
                     if (metadata.context) {
                       if (!error.contexts) {
                         error.contexts = {};
                       }
-                      error.contexts[type2] = Object.assign(error.contexts[type2] || {}, metadata.context);
+                      error.contexts[type3] = Object.assign(error.contexts[type3] || {}, metadata.context);
                     }
                   }
                 });
                 _this.awaitingPromises.push(promise);
               } else {
                 if (!validatedValue) {
-                  var _a = __read2(_this.createValidationError(object, value, metadata, customConstraintMetadata), 2), type = _a[0], message = _a[1];
-                  error.constraints[type] = message;
+                  var _a = __read2(_this.createValidationError(object, value, metadata, customConstraintMetadata), 2), type2 = _a[0], message = _a[1];
+                  error.constraints[type2] = message;
                 }
               }
               return;
@@ -5717,13 +5752,13 @@ One of mods you are using is using an old version of SDK. It will work for now b
                   return isValid;
                 });
                 if (!validationResult2) {
-                  var _a2 = __read2(_this.createValidationError(object, value, metadata, customConstraintMetadata), 2), type2 = _a2[0], message2 = _a2[1];
-                  error.constraints[type2] = message2;
+                  var _a2 = __read2(_this.createValidationError(object, value, metadata, customConstraintMetadata), 2), type3 = _a2[0], message2 = _a2[1];
+                  error.constraints[type3] = message2;
                   if (metadata.context) {
                     if (!error.contexts) {
                       error.contexts = {};
                     }
-                    error.contexts[type2] = Object.assign(error.contexts[type2] || {}, metadata.context);
+                    error.contexts[type3] = Object.assign(error.contexts[type3] || {}, metadata.context);
                   }
                 }
               });
@@ -5734,8 +5769,8 @@ One of mods you are using is using an old version of SDK. It will work for now b
               return isValid;
             });
             if (!validationResult) {
-              var _b = __read2(_this.createValidationError(object, value, metadata, customConstraintMetadata), 2), type = _b[0], message = _b[1];
-              error.constraints[type] = message;
+              var _b = __read2(_this.createValidationError(object, value, metadata, customConstraintMetadata), 2), type2 = _b[0], message = _b[1];
+              error.constraints[type2] = message;
             }
           });
         });
@@ -5760,8 +5795,8 @@ One of mods you are using is using an old version of SDK. It will work for now b
             var targetSchema = typeof metadata.target === "string" ? metadata.target : metadata.target.name;
             _this.execute(value, targetSchema, error.children);
           } else {
-            var _a = __read2(_this.createValidationError(metadata.target, value, metadata), 2), type = _a[0], message = _a[1];
-            error.constraints[type] = message;
+            var _a = __read2(_this.createValidationError(metadata.target, value, metadata), 2), type2 = _a[0], message = _a[1];
+            error.constraints[type2] = message;
           }
         });
       };
@@ -5774,19 +5809,19 @@ One of mods you are using is using an old version of SDK. It will work for now b
               var customConstraints = _this.metadataStorage.getTargetValidatorConstraints(metadata.constraintCls);
               customConstraint = customConstraints[0];
             }
-            var type = _this.getConstraintType(metadata, customConstraint);
-            if (error.constraints[type]) {
+            var type2 = _this.getConstraintType(metadata, customConstraint);
+            if (error.constraints[type2]) {
               if (!error.contexts) {
                 error.contexts = {};
               }
-              error.contexts[type] = Object.assign(error.contexts[type] || {}, metadata.context);
+              error.contexts[type2] = Object.assign(error.contexts[type2] || {}, metadata.context);
             }
           }
         });
       };
       ValidationExecutor2.prototype.createValidationError = function(object, value, metadata, customValidatorMetadata) {
         var targetName = object.constructor ? object.constructor.name : void 0;
-        var type = this.getConstraintType(metadata, customValidatorMetadata);
+        var type2 = this.getConstraintType(metadata, customValidatorMetadata);
         var validationArguments = {
           targetName,
           property: metadata.propertyName,
@@ -5801,11 +5836,11 @@ One of mods you are using is using an old version of SDK. It will work for now b
           }
         }
         var messageString = ValidationUtils.replaceMessageSpecialTokens(message, validationArguments);
-        return [type, messageString];
+        return [type2, messageString];
       };
       ValidationExecutor2.prototype.getConstraintType = function(metadata, customValidatorMetadata) {
-        var type = customValidatorMetadata && customValidatorMetadata.name ? customValidatorMetadata.name : metadata.type;
-        return type;
+        var type2 = customValidatorMetadata && customValidatorMetadata.name ? customValidatorMetadata.name : metadata.type;
+        return type2;
       };
       return ValidationExecutor2;
     })()
@@ -6418,13 +6453,13 @@ One of mods you are using is using an old version of SDK. It will work for now b
       message,
       data = {},
       target,
-      type = "packet",
+      type: type2 = "packet",
       responseDto
     }) {
       const requestId = crypto.randomUUID();
       return new Promise((resolve) => {
         let deleteHook;
-        if (type === "packet") {
+        if (type2 === "packet") {
           messagesManager.sendPacket("request", {
             requestId,
             message,
@@ -6694,8 +6729,8 @@ One of mods you are using is using an old version of SDK. It will work for now b
 
   // node_modules/.pnpm/lodash-es@4.18.1/node_modules/lodash-es/isObject.js
   function isObject(value) {
-    var type = typeof value;
-    return value != null && (type == "object" || type == "function");
+    var type2 = typeof value;
+    return value != null && (type2 == "object" || type2 == "function");
   }
   var isObject_default = isObject;
 
@@ -6839,9 +6874,9 @@ One of mods you are using is using an old version of SDK. It will work for now b
   var MAX_SAFE_INTEGER = 9007199254740991;
   var reIsUint = /^(?:0|[1-9]\d*)$/;
   function isIndex(value, length) {
-    var type = typeof value;
+    var type2 = typeof value;
     length = length == null ? MAX_SAFE_INTEGER : length;
-    return !!length && (type == "number" || type != "symbol" && reIsUint.test(value)) && (value > -1 && value % 1 == 0 && value < length);
+    return !!length && (type2 == "number" || type2 != "symbol" && reIsUint.test(value)) && (value > -1 && value % 1 == 0 && value < length);
   }
   var isIndex_default = isIndex;
 
@@ -7278,8 +7313,8 @@ One of mods you are using is using an old version of SDK. It will work for now b
 
   // node_modules/.pnpm/lodash-es@4.18.1/node_modules/lodash-es/_isKeyable.js
   function isKeyable(value) {
-    var type = typeof value;
-    return type == "string" || type == "number" || type == "symbol" || type == "boolean" ? value !== "__proto__" : value === null;
+    var type2 = typeof value;
+    return type2 == "string" || type2 == "number" || type2 == "symbol" || type2 == "boolean" ? value !== "__proto__" : value === null;
   }
   var isKeyable_default = isKeyable;
 
@@ -8147,14 +8182,6 @@ One of mods you are using is using an old version of SDK. It will work for now b
     ["LoversPadlock" /* LOVERS */]: () => getText("settings.devious_padlock_editor.base_padlocks.lovers_padlock"),
     ["OwnerPadlock" /* OWNER */]: () => getText("settings.devious_padlock_editor.base_padlocks.owner_padlock")
   };
-  var minimumRolesOrder = [
-    0 /* EVERYONE_EXCEPT_WEARER */,
-    4 /* FRIEND */,
-    5 /* WHITELIST */,
-    1 /* FAMILY */,
-    2 /* LOVER */,
-    3 /* OWNER */
-  ];
   var minimumRolesNames = {
     [0 /* EVERYONE_EXCEPT_WEARER */]: () => getText("common.minimum_roles.public"),
     [4 /* FRIEND */]: () => getText("common.minimum_roles.friend"),
@@ -8163,585 +8190,6 @@ One of mods you are using is using an old version of SDK. It will work for now b
     [2 /* LOVER */]: () => getText("common.minimum_roles.lover"),
     [3 /* OWNER */]: () => getText("common.minimum_roles.owner")
   };
-  var EDITOR_STYLE_ID = "dogs-modern-editor-styles";
-  function ensureModernEditorStyles() {
-    if (document.getElementById(EDITOR_STYLE_ID)) return;
-    const style = document.createElement("style");
-    style.id = EDITOR_STYLE_ID;
-    style.textContent = `
-        .dogs-ui-shell {
-            box-sizing: border-box;
-            font-family: inherit;
-            color: #18181b;
-            user-select: none;
-            -webkit-tap-highlight-color: transparent;
-        }
-        .dogs-ui-shell *, .dogs-ui-shell *::before, .dogs-ui-shell *::after {
-            box-sizing: border-box;
-        }
-        .dogs-ui-header {
-            width: 100%;
-            height: 100%;
-            display: flex;
-            flex-direction: column;
-            justify-content: space-between;
-            gap: 8px;
-            background: rgba(255, 255, 255, 0.94);
-            border: 1.5px solid #d4d4d8;
-            border-radius: 14px;
-            padding: 10px 16px;
-            box-shadow: 0 6px 20px rgba(15, 23, 42, 0.08);
-            backdrop-filter: blur(6px);
-        }
-        .dogs-ui-header-top {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 12px;
-            min-width: 0;
-        }
-        .dogs-ui-title-group {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            min-width: 0;
-            flex-wrap: wrap;
-        }
-        .dogs-ui-title {
-            font-size: clamp(15px, 1.35vw, 22px);
-            font-weight: 800;
-            color: #111827;
-            letter-spacing: -0.01em;
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-        }
-        .dogs-ui-pill {
-            display: inline-flex;
-            align-items: center;
-            gap: 5px;
-            padding: 3px 10px;
-            border-radius: 999px;
-            font-size: clamp(10px, 0.8vw, 13px);
-            font-weight: 700;
-            white-space: nowrap;
-            border: 1px solid transparent;
-        }
-        .dogs-ui-pill--gold {
-            background: #fef9e7;
-            color: #926614;
-            border-color: #e6c675;
-        }
-        .dogs-ui-pill--danger {
-            background: #fef2f2;
-            color: #b91c1c;
-            border-color: #fecaca;
-        }
-        .dogs-ui-pill--success {
-            background: #ecfdf5;
-            color: #047857;
-            border-color: #a7f3d0;
-        }
-        .dogs-ui-pill--info {
-            background: #eff6ff;
-            color: #1d4ed8;
-            border-color: #bfdbfe;
-        }
-        .dogs-ui-pill--neutral {
-            background: #f4f4f5;
-            color: #3f3f46;
-            border-color: #d4d4d8;
-        }
-        .dogs-ui-tabs {
-            display: flex;
-            align-items: center;
-            gap: 6px;
-            overflow-x: auto;
-            scrollbar-width: none;
-            padding-bottom: 1px;
-        }
-        .dogs-ui-tabs::-webkit-scrollbar {
-            display: none;
-        }
-        .dogs-ui-tab {
-            appearance: none;
-            border: 1.5px solid #e4e4e7;
-            background: #f4f4f5;
-            color: #3f3f46;
-            border-radius: 9px;
-            padding: 7px 15px;
-            min-height: 36px;
-            font-size: clamp(11px, 0.92vw, 15px);
-            font-weight: 700;
-            cursor: pointer;
-            transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
-            white-space: nowrap;
-            flex: 0 0 auto;
-        }
-        .dogs-ui-tab:hover {
-            background: #e4e4e7;
-            color: #111827;
-        }
-        .dogs-ui-tab.is-active {
-            background: #18181b;
-            color: #ffffff;
-            border-color: #18181b;
-            box-shadow: 0 3px 10px rgba(24, 24, 27, 0.2);
-        }
-        .dogs-ui-panel {
-            width: 100%;
-            height: 100%;
-            display: flex;
-            flex-direction: column;
-            gap: 12px;
-            min-height: 0;
-        }
-        .dogs-ui-scroll-body {
-            flex: 1 1 auto;
-            min-height: 0;
-            overflow-y: auto;
-            padding-right: 4px;
-            display: flex;
-            flex-direction: column;
-            gap: 12px;
-        }
-        .dogs-ui-grid-2 {
-            display: grid;
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-            gap: 14px;
-            align-items: start;
-        }
-        .dogs-ui-col {
-            display: flex;
-            flex-direction: column;
-            gap: 14px;
-            min-width: 0;
-        }
-        .dogs-ui-card {
-            background: rgba(255, 255, 255, 0.95);
-            border: 1.5px solid #d4d4d8;
-            border-radius: 14px;
-            padding: 14px 16px;
-            box-shadow: 0 6px 18px rgba(15, 23, 42, 0.06);
-            display: flex;
-            flex-direction: column;
-            gap: 11px;
-            min-width: 0;
-        }
-        .dogs-ui-card-title {
-            font-size: clamp(13px, 1.08vw, 17px);
-            font-weight: 800;
-            color: #111827;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 8px;
-        }
-        .dogs-ui-card-desc {
-            font-size: clamp(11px, 0.88vw, 14px);
-            color: #52525b;
-            line-height: 1.45;
-            margin: 0;
-        }
-        .dogs-ui-info-grid {
-            display: grid;
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-            gap: 10px;
-        }
-        .dogs-ui-stat {
-            background: #f8fafc;
-            border: 1px solid #e2e8f0;
-            border-radius: 10px;
-            padding: 9px 12px;
-            display: flex;
-            flex-direction: column;
-            gap: 3px;
-            min-width: 0;
-        }
-        .dogs-ui-stat-label {
-            font-size: clamp(10px, 0.78vw, 12px);
-            font-weight: 700;
-            color: #64748b;
-            text-transform: uppercase;
-            letter-spacing: 0.03em;
-        }
-        .dogs-ui-stat-value {
-            font-size: clamp(12px, 0.96vw, 16px);
-            font-weight: 700;
-            color: #0f172a;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            white-space: nowrap;
-        }
-        .dogs-ui-callout {
-            border-radius: 10px;
-            padding: 10px 13px;
-            font-size: clamp(11px, 0.88vw, 14px);
-            line-height: 1.45;
-            border: 1px solid #e2e8f0;
-            background: #f8fafc;
-            color: #334155;
-        }
-        .dogs-ui-callout--danger {
-            background: #fef2f2;
-            border-color: #fecaca;
-            color: #991b1b;
-            font-weight: 600;
-        }
-        .dogs-ui-callout--gold {
-            background: #fffbeb;
-            border-color: #fde68a;
-            color: #92400e;
-        }
-        .dogs-ui-callout--info {
-            background: #eff6ff;
-            border-color: #bfdbfe;
-            color: #1e40af;
-        }
-        .dogs-ui-list {
-            margin: 0;
-            padding-left: 18px;
-            display: flex;
-            flex-direction: column;
-            gap: 7px;
-            font-size: clamp(11px, 0.9vw, 14.5px);
-            color: #27272a;
-            line-height: 1.45;
-        }
-        .dogs-ui-input, .dogs-ui-select, .dogs-ui-textarea {
-            width: 100%;
-            border: 1.5px solid #cbd5e1;
-            border-radius: 9px;
-            padding: 9px 12px;
-            font-size: clamp(12px, 0.95vw, 15px);
-            font-family: inherit;
-            background: #ffffff;
-            color: #0f172a;
-            outline: none;
-            transition: border-color 0.15s ease, box-shadow 0.15s ease;
-        }
-        .dogs-ui-input:focus, .dogs-ui-select:focus, .dogs-ui-textarea:focus {
-            border-color: #18181b;
-            box-shadow: 0 0 0 3px rgba(24, 24, 27, 0.12);
-        }
-        .dogs-ui-input:disabled, .dogs-ui-select:disabled, .dogs-ui-textarea:disabled {
-            background: #f1f5f9;
-            color: #64748b;
-            cursor: not-allowed;
-        }
-        .dogs-ui-textarea {
-            resize: none;
-            line-height: 1.55;
-            user-select: text;
-        }
-        .dogs-ui-input {
-            user-select: text;
-        }
-        .dogs-ui-btn {
-            appearance: none;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            gap: 7px;
-            border-radius: 9px;
-            padding: 9px 16px;
-            min-height: 40px;
-            font-size: clamp(12px, 0.92vw, 15px);
-            font-weight: 700;
-            font-family: inherit;
-            cursor: pointer;
-            border: 1.5px solid #d4d4d8;
-            background: #ffffff;
-            color: #18181b;
-            transition: background 0.15s ease, border-color 0.15s ease, transform 0.08s ease;
-            white-space: nowrap;
-        }
-        .dogs-ui-btn:hover:not(:disabled) {
-            background: #f4f4f5;
-            border-color: #a1a1aa;
-        }
-        .dogs-ui-btn:active:not(:disabled) {
-            transform: scale(0.985);
-        }
-        .dogs-ui-btn:disabled {
-            opacity: 0.48;
-            cursor: not-allowed;
-        }
-        .dogs-ui-btn--primary {
-            background: #18181b;
-            color: #ffffff;
-            border-color: #18181b;
-        }
-        .dogs-ui-btn--primary:hover:not(:disabled) {
-            background: #27272a;
-            border-color: #27272a;
-        }
-        .dogs-ui-btn--danger {
-            background: #dc2626;
-            color: #ffffff;
-            border-color: #b91c1c;
-        }
-        .dogs-ui-btn--danger:hover:not(:disabled) {
-            background: #b91c1c;
-            border-color: #991b1b;
-        }
-        .dogs-ui-btn--sm {
-            min-height: 32px;
-            padding: 5px 11px;
-            font-size: clamp(11px, 0.82vw, 13px);
-        }
-        .dogs-ui-row {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            flex-wrap: wrap;
-        }
-        .dogs-ui-segmented {
-            display: grid;
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-            gap: 6px;
-            background: #f1f5f9;
-            padding: 4px;
-            border-radius: 10px;
-            border: 1px solid #e2e8f0;
-        }
-        .dogs-ui-seg-btn {
-            appearance: none;
-            border: none;
-            background: transparent;
-            color: #475569;
-            border-radius: 7px;
-            padding: 8px 10px;
-            min-height: 36px;
-            font-size: clamp(11px, 0.88vw, 14px);
-            font-weight: 700;
-            cursor: pointer;
-            transition: background 0.15s ease, color 0.15s ease;
-        }
-        .dogs-ui-seg-btn.is-active {
-            background: #ffffff;
-            color: #0f172a;
-            box-shadow: 0 2px 6px rgba(15, 23, 42, 0.1);
-        }
-        .dogs-ui-seg-btn:disabled {
-            opacity: 0.5;
-            cursor: not-allowed;
-        }
-        .dogs-ui-option-grid {
-            display: grid;
-            grid-template-columns: repeat(3, minmax(0, 1fr));
-            gap: 8px;
-        }
-        .dogs-ui-option-card {
-            appearance: none;
-            border: 1.5px solid #d4d4d8;
-            background: #ffffff;
-            color: #18181b;
-            border-radius: 10px;
-            padding: 10px 10px;
-            min-height: 46px;
-            font-size: clamp(11px, 0.88vw, 14px);
-            font-weight: 700;
-            cursor: pointer;
-            text-align: center;
-            transition: all 0.15s ease;
-        }
-        .dogs-ui-option-card:hover:not(:disabled) {
-            border-color: #71717a;
-            background: #fafafa;
-        }
-        .dogs-ui-option-card.is-active {
-            background: #18181b;
-            color: #ffffff;
-            border-color: #18181b;
-            box-shadow: 0 4px 12px rgba(24, 24, 27, 0.18);
-        }
-        .dogs-ui-option-card:disabled {
-            opacity: 0.42;
-            cursor: not-allowed;
-            background: #f4f4f5;
-        }
-        .dogs-ui-pin-row {
-            display: grid;
-            grid-template-columns: repeat(6, minmax(0, 1fr));
-            gap: 8px;
-        }
-        .dogs-ui-pin-box {
-            width: 100%;
-            aspect-ratio: 1 / 1.1;
-            max-height: 60px;
-            text-align: center;
-            font-size: clamp(16px, 1.5vw, 24px);
-            font-weight: 800;
-            border: 2px solid #cbd5e1;
-            border-radius: 10px;
-            background: #ffffff;
-            color: #0f172a;
-            outline: none;
-            user-select: text;
-        }
-        .dogs-ui-pin-box:focus {
-            border-color: #18181b;
-            box-shadow: 0 0 0 3px rgba(24, 24, 27, 0.14);
-        }
-        .dogs-ui-switch-row {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 14px;
-            padding: 12px 14px;
-            border-radius: 12px;
-            border: 1.5px solid #e4e4e7;
-            background: #fafafa;
-            cursor: pointer;
-            transition: border-color 0.15s ease, background 0.15s ease;
-        }
-        .dogs-ui-switch-row:hover:not(.is-disabled) {
-            border-color: #a1a1aa;
-            background: #f4f4f5;
-        }
-        .dogs-ui-switch-row.is-disabled {
-            opacity: 0.55;
-            cursor: not-allowed;
-        }
-        .dogs-ui-switch-track {
-            flex: 0 0 auto;
-            width: 48px;
-            height: 28px;
-            border-radius: 999px;
-            background: #cbd5e1;
-            position: relative;
-            transition: background 0.18s ease;
-        }
-        .dogs-ui-switch-track.is-on {
-            background: #18181b;
-        }
-        .dogs-ui-switch-thumb {
-            position: absolute;
-            top: 3px;
-            left: 3px;
-            width: 22px;
-            height: 22px;
-            border-radius: 50%;
-            background: #ffffff;
-            box-shadow: 0 2px 5px rgba(0, 0, 0, 0.25);
-            transition: transform 0.18s ease;
-        }
-        .dogs-ui-switch-track.is-on .dogs-ui-switch-thumb {
-            transform: translateX(20px);
-        }
-        .dogs-ui-chip-box {
-            min-height: 150px;
-            max-height: 280px;
-            overflow-y: auto;
-            display: flex;
-            flex-wrap: wrap;
-            align-content: flex-start;
-            gap: 8px;
-            padding: 10px;
-            border: 1px solid #d4d4d8;
-            border-radius: 10px;
-            background: #f8fafc;
-        }
-        .dogs-ui-chip {
-            display: inline-flex;
-            align-items: center;
-            gap: 7px;
-            padding: 5px 11px;
-            border-radius: 999px;
-            background: #18181b;
-            color: #ffffff;
-            font-size: clamp(11px, 0.85vw, 13.5px);
-            font-weight: 600;
-        }
-        .dogs-ui-chip-remove {
-            appearance: none;
-            border: none;
-            background: rgba(255, 255, 255, 0.14);
-            color: #fecaca;
-            width: 20px;
-            height: 20px;
-            border-radius: 50%;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            font-weight: 800;
-            font-size: 14px;
-            line-height: 1;
-            cursor: pointer;
-            padding: 0;
-        }
-        .dogs-ui-chip-remove:hover {
-            background: rgba(239, 68, 68, 0.45);
-            color: #ffffff;
-        }
-        .dogs-ui-footer {
-            flex: 0 0 auto;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 12px;
-            background: rgba(255, 255, 255, 0.94);
-            border: 1.5px solid #d4d4d8;
-            border-radius: 14px;
-            padding: 10px 16px;
-            box-shadow: 0 -2px 16px rgba(15, 23, 42, 0.06);
-        }
-        .dogs-ui-legend-grid {
-            display: grid;
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-            gap: 8px;
-        }
-        .dogs-ui-legend-item {
-            display: flex;
-            align-items: center;
-            gap: 9px;
-            padding: 8px 10px;
-            border-radius: 9px;
-            background: #f8fafc;
-            border: 1px solid #e2e8f0;
-            font-size: clamp(11px, 0.84vw, 13.5px);
-            color: #27272a;
-            font-weight: 600;
-        }
-        .dogs-ui-legend-dot {
-            width: 14px;
-            height: 14px;
-            border-radius: 4px;
-            flex: 0 0 auto;
-            border: 1.5px solid rgba(0, 0, 0, 0.25);
-        }
-    `;
-    document.head.appendChild(style);
-  }
-  function stopBcKeyboardPropagation(el) {
-    const handler = (e) => {
-      e.stopPropagation();
-    };
-    el.addEventListener("keydown", handler);
-    el.addEventListener("keypress", handler);
-    el.addEventListener("keyup", handler);
-  }
-  function formatLocalDatetimeInput(isoString) {
-    if (!isoString) return "";
-    const parsed = new Date(isoString);
-    if (Number.isNaN(parsed.getTime())) return "";
-    const localDate = new Date(parsed.getTime() - parsed.getTimezoneOffset() * 6e4);
-    return localDate.toISOString().slice(0, 16);
-  }
-  function formatRemainingDuration(isoString) {
-    const diffMs = new Date(isoString).getTime() - Date.now();
-    if (!Number.isFinite(diffMs) || diffMs <= 0) return "Expired";
-    const totalMinutes = Math.ceil(diffMs / 6e4);
-    const days = Math.floor(totalMinutes / (60 * 24));
-    const hours = Math.floor(totalMinutes % (60 * 24) / 60);
-    const mins = totalMinutes % 60;
-    const parts = [];
-    if (days > 0) parts.push(`${days}d`);
-    if (hours > 0) parts.push(`${hours}h`);
-    if (mins > 0 || parts.length === 0) parts.push(`${mins}m`);
-    return `${parts.join(" ")} left`;
-  }
   var DeviousPadlockSettingsSubscreen = class extends BaseSubscreen {
     get name() {
       return "";
@@ -8754,24 +8202,294 @@ One of mods you are using is using an old version of SDK. It will work for now b
     itemGroupName;
     pincodeCombinationInputs = [];
     syncTabCanvasCharacter;
+    saveButtonElement;
     zoneNamesToSync = [];
     syncingSelectedProfile;
     syncingSelectedProfileName;
     mode;
     currentSyncConfigName;
-    activeTab = "general";
-    headerContainer;
-    bodyContainer;
-    syncBodyContainer;
-    saveButtonElement = null;
-    removePadlockButtonElement = null;
-    permissionStatusElement = null;
-    syncSelectionSummaryElement = null;
-    syncSubmitButtonElement = null;
-    memberNumberInputElement = null;
     generalKeyDownListener = null;
     syncingClickListener = null;
-    canEdit = () => this.itemGroupName === void 0 || hasKeyToPadlock(this.itemGroupName, Player, this.target) || this.combinationToUnlock.isCorrect === true;
+    memberNumberInputElement = null;
+    canEdit = () => this.itemGroupName === void 0 || hasKeyToPadlock(this.itemGroupName, Player, this.target) || this.combinationToUnlock.isCorrect;
+    commitPendingMemberNumbers() {
+      if (!this.memberNumberInputElement) return;
+      const raw = this.memberNumberInputElement.value.trim();
+      if (!raw) return;
+      const parts = raw.split(/[\s,;]+/).filter(Boolean);
+      const current = new Set(this.padlockSettings.memberNumbers ?? []);
+      let addedAny = false;
+      for (const part of parts) {
+        if (/^\d+$/.test(part)) {
+          const num = Number.parseInt(part, 10);
+          if (Number.isInteger(num) && num >= 0) {
+            current.add(num);
+            addedAny = true;
+          }
+        }
+      }
+      if (addedAny) {
+        this.padlockSettings.memberNumbers = [...current];
+        this.memberNumberInputElement.value = "";
+      }
+    }
+    buildCleanUpdateData() {
+      this.commitPendingMemberNumbers();
+      return {
+        baseLock: this.padlockSettings.baseLock,
+        minimumRole: this.padlockSettings.minimumRole,
+        memberNumbers: [...this.padlockSettings.memberNumbers ?? []],
+        note: this.padlockSettings.note,
+        preventCheatCommands: this.padlockSettings.preventCheatCommands,
+        preventCheatButtons: this.padlockSettings.preventCheatButtons,
+        unlockTime: this.padlockSettings.unlockTime,
+        combinationToUnlock: this.combinationToUnlock.value || void 0,
+        combinationToLock: this.combinationToLock.wasChanged ? {
+          type: this.combinationToLock.type,
+          value: this.combinationToLock.value
+        } : void 0
+      };
+    }
+    generalKeyDown(e) {
+      if (this.pincodeCombinationInputs.length === 0) return;
+      if (e.key === "Backspace") {
+        const t = this.pincodeCombinationInputs.toReversed().find((w) => w.value !== "");
+        if (t) {
+          t.value = "";
+          t.focus();
+        }
+        return e.preventDefault();
+      }
+      const emptyInput = this.pincodeCombinationInputs.find((w) => w.value === "");
+      if (emptyInput) emptyInput.focus();
+    }
+    syncingClick(e) {
+      for (const group of AssetGroup) {
+        if (!Array.isArray(group.Zone)) continue;
+        const groupItem = InventoryGet(this.target, group.Name);
+        if (!groupItem) continue;
+        if (!group.IsItem()) continue;
+        if (!isDeviousLock(groupItem, this.target)) continue;
+        if (!hasKeyToPadlock(group.Name, Player, this.target)) continue;
+        if (DialogClickedInZone(this.syncTabCanvasCharacter, group.Zone[0], 0.8, 1550, 160, this.syncTabCanvasCharacter.HeightRatio)) {
+          if (this.zoneNamesToSync.includes(group.Name)) this.zoneNamesToSync.splice(this.zoneNamesToSync.indexOf(group.Name), 1);
+          else this.zoneNamesToSync.push(group.Name);
+        }
+      }
+    }
+    async checkCombination(combinationElement) {
+      if (Array.isArray(combinationElement)) {
+        this.combinationToUnlock.value = combinationElement.map((e) => e.value).join("");
+      } else this.combinationToUnlock.value = combinationElement.value;
+      this.combinationToUnlock.isCorrect = await hashCombination(this.combinationToUnlock.value) === this.padlockSettings.combination?.hash;
+      if (this.combinationToUnlock.isCorrect) {
+        if (Array.isArray(combinationElement)) combinationElement.forEach((e) => e.style.setProperty("border-color", "green", "important"));
+        else combinationElement.style.setProperty("border-color", "green", "important");
+        toastsManager.success({
+          message: getText("toasts.correct_combination"),
+          duration: 3e3
+        });
+      } else {
+        if (Array.isArray(combinationElement)) {
+          combinationElement.forEach((e) => {
+            e.style.setProperty("border-color", "red", "important");
+            setTimeout(() => e.value = "", 500);
+          });
+          combinationElement[0].focus();
+        } else {
+          combinationElement.style.setProperty("border-color", "red", "important");
+        }
+      }
+      document.querySelectorAll("button").forEach((b) => b.textContent === getText("common.save") && b.classList.toggle("zcDisabled", !this.canEdit()));
+      document.querySelectorAll("button").forEach((b) => b.textContent === getText("settings.devious_padlock_editor.remove_padlock") && b.classList.toggle("zcDisabled", !this.combinationToUnlock.isCorrect));
+    }
+    renderMemberNumbersEditor(container) {
+      const isLockedDisabled = !this.canEdit() || this.padlockSettings.baseLock !== "ExclusivePadlock" /* EXCLUSIVE */;
+      container.innerHTML = "";
+      container.style.display = "flex";
+      container.style.flexDirection = "column";
+      container.style.boxSizing = "border-box";
+      container.style.background = isLockedDisabled ? "#f3f4f6" : "#ffffff";
+      container.style.border = "2px solid #1f2937";
+      container.style.padding = "12px";
+      container.style.gap = "10px";
+      container.style.overflow = "hidden";
+      container.style.fontFamily = CommonGetFontName();
+      const headerRow = document.createElement("div");
+      headerRow.style.display = "flex";
+      headerRow.style.alignItems = "center";
+      headerRow.style.justifyContent = "space-between";
+      headerRow.style.gap = "8px";
+      const titleEl = document.createElement("div");
+      titleEl.textContent = getText("settings.devious_padlock_editor.member_numbers");
+      titleEl.style.fontWeight = "bold";
+      titleEl.style.fontSize = "0.95em";
+      titleEl.style.color = "#111827";
+      const clearBtn = document.createElement("button");
+      clearBtn.type = "button";
+      clearBtn.textContent = "Clear All";
+      clearBtn.disabled = isLockedDisabled || (this.padlockSettings.memberNumbers?.length ?? 0) === 0;
+      clearBtn.style.padding = "4px 10px";
+      clearBtn.style.border = "1px solid #374151";
+      clearBtn.style.borderRadius = "4px";
+      clearBtn.style.background = clearBtn.disabled ? "#e5e7eb" : "#1f2937";
+      clearBtn.style.color = clearBtn.disabled ? "#9ca3af" : "#ffffff";
+      clearBtn.style.cursor = clearBtn.disabled ? "not-allowed" : "pointer";
+      clearBtn.style.fontSize = "0.8em";
+      clearBtn.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (isLockedDisabled) return;
+        this.padlockSettings.memberNumbers = [];
+        this.renderMemberNumbersEditor(container);
+      });
+      headerRow.appendChild(titleEl);
+      headerRow.appendChild(clearBtn);
+      container.appendChild(headerRow);
+      const inputRow = document.createElement("div");
+      inputRow.style.display = "flex";
+      inputRow.style.gap = "8px";
+      inputRow.style.alignItems = "center";
+      const input = document.createElement("input");
+      input.type = "text";
+      input.inputMode = "numeric";
+      input.placeholder = isLockedDisabled ? "Available only for Exclusive Padlock" : "Enter member number(s) and press Enter...";
+      input.disabled = isLockedDisabled;
+      input.style.flex = "1";
+      input.style.minWidth = "0";
+      input.style.padding = "8px 10px";
+      input.style.border = "1.5px solid #374151";
+      input.style.borderRadius = "4px";
+      input.style.fontSize = "0.9em";
+      input.style.background = isLockedDisabled ? "#e5e7eb" : "#ffffff";
+      input.style.color = "#111827";
+      input.style.outline = "none";
+      this.memberNumberInputElement = input;
+      const addNumbersFromInput = () => {
+        if (isLockedDisabled) return;
+        const raw = input.value.trim();
+        if (!raw) return;
+        const parts = raw.split(/[\s,;]+/).filter(Boolean);
+        const current = new Set(this.padlockSettings.memberNumbers ?? []);
+        let invalidFound = false;
+        for (const part of parts) {
+          if (/^\d+$/.test(part)) {
+            const num = Number.parseInt(part, 10);
+            if (Number.isInteger(num) && num >= 0) {
+              current.add(num);
+            }
+          } else {
+            invalidFound = true;
+          }
+        }
+        if (invalidFound) {
+          toastsManager.error({
+            message: "Please enter valid numeric member numbers only.",
+            duration: 2500
+          });
+          return;
+        }
+        this.padlockSettings.memberNumbers = [...current];
+        input.value = "";
+        this.renderMemberNumbersEditor(container);
+        this.memberNumberInputElement?.focus();
+      };
+      const stopKeys = (e) => {
+        e.stopPropagation();
+        if (e.type === "keydown" && e.key === "Enter") {
+          e.preventDefault();
+          addNumbersFromInput();
+        }
+      };
+      input.addEventListener("keydown", stopKeys);
+      input.addEventListener("keypress", stopKeys);
+      input.addEventListener("keyup", stopKeys);
+      input.addEventListener("input", () => {
+        const sanitized = input.value.replace(/[^\d\s,;]/g, "");
+        if (sanitized !== input.value) {
+          input.value = sanitized;
+        }
+      });
+      const addBtn = document.createElement("button");
+      addBtn.type = "button";
+      addBtn.textContent = "Add";
+      addBtn.disabled = isLockedDisabled;
+      addBtn.style.padding = "8px 16px";
+      addBtn.style.border = "1.5px solid #111827";
+      addBtn.style.borderRadius = "4px";
+      addBtn.style.background = isLockedDisabled ? "#d1d5db" : "#111827";
+      addBtn.style.color = isLockedDisabled ? "#6b7280" : "#ffffff";
+      addBtn.style.fontWeight = "bold";
+      addBtn.style.cursor = isLockedDisabled ? "not-allowed" : "pointer";
+      addBtn.style.fontSize = "0.9em";
+      addBtn.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        addNumbersFromInput();
+      });
+      inputRow.appendChild(input);
+      inputRow.appendChild(addBtn);
+      container.appendChild(inputRow);
+      const listEl = document.createElement("div");
+      listEl.style.flex = "1";
+      listEl.style.overflowY = "auto";
+      listEl.style.display = "flex";
+      listEl.style.flexWrap = "wrap";
+      listEl.style.alignContent = "flex-start";
+      listEl.style.gap = "8px";
+      listEl.style.padding = "6px";
+      listEl.style.border = "1px solid #d1d5db";
+      listEl.style.borderRadius = "4px";
+      listEl.style.background = isLockedDisabled ? "#e5e7eb" : "#f9fafb";
+      const numbers = this.padlockSettings.memberNumbers ?? [];
+      if (numbers.length === 0) {
+        const emptyEl = document.createElement("div");
+        emptyEl.textContent = isLockedDisabled ? "Disabled because Base Lock is not set to Exclusive Padlock." : "No member numbers added yet.";
+        emptyEl.style.color = "#6b7280";
+        emptyEl.style.fontSize = "0.85em";
+        emptyEl.style.padding = "4px";
+        listEl.appendChild(emptyEl);
+      } else {
+        for (const memberNum of numbers) {
+          const chip = document.createElement("div");
+          chip.style.display = "inline-flex";
+          chip.style.alignItems = "center";
+          chip.style.gap = "6px";
+          chip.style.padding = "4px 10px";
+          chip.style.borderRadius = "999px";
+          chip.style.background = "#1f2937";
+          chip.style.color = "#ffffff";
+          chip.style.fontSize = "0.85em";
+          const roomChar = Array.isArray(ChatRoomCharacter) ? ChatRoomCharacter.find((c) => c.MemberNumber === memberNum) : void 0;
+          const label = document.createElement("span");
+          label.textContent = roomChar ? `${memberNum} (${getNickname(roomChar)})` : String(memberNum);
+          chip.appendChild(label);
+          if (!isLockedDisabled) {
+            const removeBtn = document.createElement("button");
+            removeBtn.type = "button";
+            removeBtn.textContent = "\xD7";
+            removeBtn.title = `Remove ${memberNum}`;
+            removeBtn.style.border = "none";
+            removeBtn.style.background = "transparent";
+            removeBtn.style.color = "#fca5a5";
+            removeBtn.style.fontWeight = "bold";
+            removeBtn.style.fontSize = "1.1em";
+            removeBtn.style.lineHeight = "1";
+            removeBtn.style.cursor = "pointer";
+            removeBtn.style.padding = "0 2px";
+            removeBtn.addEventListener("click", (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              this.padlockSettings.memberNumbers = (this.padlockSettings.memberNumbers ?? []).filter((n) => n !== memberNum);
+              this.renderMemberNumbersEditor(container);
+            });
+            chip.appendChild(removeBtn);
+          }
+          listEl.appendChild(chip);
+        }
+      }
+      container.appendChild(listEl);
+    }
     constructor(args) {
       super();
       this.mode = args.mode;
@@ -8822,1316 +8540,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
         isCorrect: null
       };
     }
-    commitPendingMemberNumbers() {
-      if (!this.memberNumberInputElement) return;
-      const raw = this.memberNumberInputElement.value.trim();
-      if (!raw) return;
-      const parts = raw.split(/[\s,;]+/).filter(Boolean);
-      const current = new Set(this.padlockSettings.memberNumbers ?? []);
-      let addedAny = false;
-      for (const part of parts) {
-        if (/^\d+$/.test(part)) {
-          const num = Number.parseInt(part, 10);
-          if (Number.isInteger(num) && num >= 0) {
-            current.add(num);
-            addedAny = true;
-          }
-        }
-      }
-      if (addedAny) {
-        this.padlockSettings.memberNumbers = [...current];
-        this.memberNumberInputElement.value = "";
-      }
-    }
-    buildCleanUpdateData() {
-      this.commitPendingMemberNumbers();
-      return {
-        baseLock: this.padlockSettings.baseLock,
-        minimumRole: this.padlockSettings.minimumRole,
-        memberNumbers: [...this.padlockSettings.memberNumbers ?? []],
-        note: this.padlockSettings.note,
-        preventCheatCommands: this.padlockSettings.preventCheatCommands,
-        preventCheatButtons: this.padlockSettings.preventCheatButtons,
-        unlockTime: this.padlockSettings.unlockTime,
-        combinationToUnlock: this.combinationToUnlock.value || void 0,
-        combinationToLock: this.combinationToLock.wasChanged ? {
-          type: this.combinationToLock.type,
-          value: this.combinationToLock.value
-        } : void 0
-      };
-    }
-    getContextTitle() {
-      if (this.mode === "edit-sync-config") {
-        return `DOGS Profile \u2022 ${this.currentSyncConfigName}`;
-      }
-      const wornItem = InventoryGet(this.target, this.itemGroupName);
-      const itemLabel = wornItem ? smartGetItemName(wornItem) : this.itemGroupName;
-      return `Devious Padlock \u2022 ${itemLabel}`;
-    }
-    getOwnerDisplayLabel() {
-      const ownerNum = this.padlockSettings.owner;
-      if (ownerNum === Player.MemberNumber) {
-        return `${ownerNum} (${getNickname(Player)})`;
-      }
-      const roomChar = Array.isArray(ChatRoomCharacter) ? ChatRoomCharacter.find((c) => c.MemberNumber === ownerNum) : void 0;
-      return roomChar ? `${ownerNum} (${getNickname(roomChar)})` : String(ownerNum);
-    }
-    cleanupTabListeners() {
-      if (this.generalKeyDownListener) {
-        window.removeEventListener("keydown", this.generalKeyDownListener);
-        this.generalKeyDownListener = null;
-      }
-      if (this.syncingClickListener) {
-        window.removeEventListener("click", this.syncingClickListener);
-        this.syncingClickListener = null;
-      }
-    }
-    generalKeyDown(e) {
-      if (this.activeTab !== "general" || this.pincodeCombinationInputs.length === 0) return;
-      const activeEl = document.activeElement;
-      if (activeEl && !this.pincodeCombinationInputs.includes(activeEl)) {
-        return;
-      }
-      if (e.key === "Backspace") {
-        const targetInput = this.pincodeCombinationInputs.toReversed().find((w) => w.value !== "");
-        if (targetInput) {
-          targetInput.value = "";
-          targetInput.focus();
-          e.preventDefault();
-        }
-      }
-    }
-    syncingClick(e) {
-      if (this.activeTab !== "syncing" || this.mode !== "inspect-padlock") return;
-      const targetNode = e.target;
-      if (targetNode instanceof Element && (this.syncBodyContainer.contains(targetNode) || this.headerContainer.contains(targetNode))) {
-        return;
-      }
-      let toggledAny = false;
-      for (const group of AssetGroup) {
-        if (!Array.isArray(group.Zone) || !group.IsItem()) continue;
-        const groupItem = InventoryGet(this.target, group.Name);
-        if (!groupItem || !isDeviousLock(groupItem, this.target)) continue;
-        if (!hasKeyToPadlock(group.Name, Player, this.target)) continue;
-        const clicked = group.Zone.some(
-          (zone) => DialogClickedInZone(
-            this.syncTabCanvasCharacter,
-            zone,
-            0.85,
-            1550,
-            125,
-            this.syncTabCanvasCharacter.HeightRatio
-          )
-        );
-        if (clicked) {
-          const idx = this.zoneNamesToSync.indexOf(group.Name);
-          if (idx !== -1) this.zoneNamesToSync.splice(idx, 1);
-          else this.zoneNamesToSync.push(group.Name);
-          toggledAny = true;
-        }
-      }
-      if (toggledAny) {
-        this.updateSyncSelectionSummary();
-      }
-    }
-    updateSyncSelectionSummary() {
-      if (this.syncSelectionSummaryElement) {
-        if (this.zoneNamesToSync.length === 0) {
-          this.syncSelectionSummaryElement.textContent = "No padlocks selected yet. Tap or click highlighted body zones on the character preview.";
-        } else {
-          const labels = this.zoneNamesToSync.map((groupName) => {
-            const item = InventoryGet(this.target, groupName);
-            return item ? smartGetItemName(item) : groupName;
-          });
-          this.syncSelectionSummaryElement.textContent = `Selected (${this.zoneNamesToSync.length}): ${labels.join(", ")}`;
-        }
-      }
-      if (this.syncSubmitButtonElement) {
-        this.syncSubmitButtonElement.disabled = this.zoneNamesToSync.length === 0;
-      }
-    }
-    refreshActionButtonStates() {
-      const editable = this.canEdit();
-      if (this.saveButtonElement) {
-        this.saveButtonElement.disabled = !editable;
-      }
-      if (this.removePadlockButtonElement) {
-        this.removePadlockButtonElement.disabled = !this.combinationToUnlock.isCorrect;
-      }
-      if (this.permissionStatusElement) {
-        if (this.mode === "edit-sync-config") {
-          this.permissionStatusElement.textContent = "Editing saved padlock profile";
-        } else if (editable) {
-          this.permissionStatusElement.textContent = this.combinationToUnlock.isCorrect ? "Combination verified \u2014 editing & unlock enabled" : "Keyholder access granted \u2014 you can edit & save settings";
-        } else {
-          this.permissionStatusElement.textContent = "View-only mode \u2014 keyholder access or valid combination required";
-        }
-      }
-    }
-    async checkCombination(combinationElement) {
-      if (Array.isArray(combinationElement)) {
-        this.combinationToUnlock.value = combinationElement.map((e) => e.value).join("");
-      } else {
-        this.combinationToUnlock.value = combinationElement.value;
-      }
-      this.combinationToUnlock.isCorrect = await hashCombination(this.combinationToUnlock.value) === this.padlockSettings.combination?.hash;
-      if (this.combinationToUnlock.isCorrect) {
-        if (Array.isArray(combinationElement)) {
-          combinationElement.forEach((e) => e.style.setProperty("border-color", "#10b981", "important"));
-        } else {
-          combinationElement.style.setProperty("border-color", "#10b981", "important");
-        }
-        toastsManager.success({
-          message: getText("toasts.correct_combination"),
-          duration: 3e3
-        });
-      } else {
-        if (Array.isArray(combinationElement)) {
-          combinationElement.forEach((e) => {
-            e.style.setProperty("border-color", "#ef4444", "important");
-            window.setTimeout(() => {
-              e.value = "";
-            }, 450);
-          });
-          combinationElement[0]?.focus();
-        } else {
-          combinationElement.style.setProperty("border-color", "#ef4444", "important");
-        }
-      }
-      this.refreshActionButtonStates();
-    }
-    async handleSave() {
-      if (!this.canEdit()) return;
-      if (this.mode === "inspect-padlock") {
-        const updateConfig = this.buildCleanUpdateData();
-        if (this.target.IsPlayer()) {
-          const result = await validatePadlockSettingsUpdate(Player, updateConfig, this.itemGroupName);
-          if (result.valid) {
-            await changePadlockSettings(this.itemGroupName, result.data);
-            const currentItem = InventoryGet(Player, this.itemGroupName);
-            if (currentItem) {
-              const itemName = smartGetItemName(currentItem);
-              messagesManager.sendAction(
-                `${getNickname(Player)} changed devious padlock's configurations on <possessive> ${itemName}`
-              );
-            }
-          }
-        } else {
-          messagesManager.sendPacket("changePadlockSettings", {
-            groupName: this.itemGroupName,
-            config: updateConfig,
-            targetMemberNumber: this.target.MemberNumber
-          }, this.target.MemberNumber);
-        }
-      } else {
-        this.commitPendingMemberNumbers();
-        const { item, owner, combination, lockTag, ...rest } = this.padlockSettings;
-        const profile = {
-          ...rest,
-          name: this.currentSyncConfigName,
-          combination: {
-            type: this.combinationToLock.type,
-            value: this.combinationToLock.value
-          }
-        };
-        modStorage.deviousPadlock.profiles ??= [];
-        const configIndex = modStorage.deviousPadlock.profiles.findIndex((c) => c.name === this.currentSyncConfigName);
-        if (configIndex === -1) {
-          modStorage.deviousPadlock.profiles.push(profile);
-        } else {
-          modStorage.deviousPadlock.profiles[configIndex] = profile;
-        }
-        syncStorage();
-        toastsManager.success({
-          message: getText("toasts.profile_saved"),
-          duration: 3e3
-        });
-      }
-      this.exit();
-    }
-    renderHeader() {
-      this.headerContainer.innerHTML = "";
-      const shell = document.createElement("div");
-      shell.className = "dogs-ui-shell dogs-ui-header";
-      const topRow = document.createElement("div");
-      topRow.className = "dogs-ui-header-top";
-      const titleGroup = document.createElement("div");
-      titleGroup.className = "dogs-ui-title-group";
-      const titleEl = document.createElement("div");
-      titleEl.className = "dogs-ui-title";
-      titleEl.textContent = this.getContextTitle();
-      titleGroup.appendChild(titleEl);
-      if (this.mode === "inspect-padlock") {
-        const targetPill = document.createElement("span");
-        targetPill.className = "dogs-ui-pill dogs-ui-pill--neutral";
-        targetPill.textContent = getNickname(this.target);
-        titleGroup.appendChild(targetPill);
-        if (isItemGroupSynced(this.target, this.itemGroupName)) {
-          const syncPill = document.createElement("span");
-          syncPill.className = "dogs-ui-pill dogs-ui-pill--info";
-          syncPill.textContent = "Synced";
-          titleGroup.appendChild(syncPill);
-        }
-        if (this.padlockSettings.preventCheatButtons || this.padlockSettings.preventCheatCommands) {
-          const shieldPill = document.createElement("span");
-          shieldPill.className = "dogs-ui-pill dogs-ui-pill--danger";
-          shieldPill.textContent = "Anti-Cheat Active";
-          titleGroup.appendChild(shieldPill);
-        }
-      } else {
-        const profilePill = document.createElement("span");
-        profilePill.className = "dogs-ui-pill dogs-ui-pill--gold";
-        profilePill.textContent = "Profile Editor";
-        titleGroup.appendChild(profilePill);
-      }
-      topRow.appendChild(titleGroup);
-      shell.appendChild(topRow);
-      const tabDefs = [
-        { id: "general", label: getText("settings.devious_padlock_editor.tabs.general") },
-        { id: "locking", label: getText("settings.devious_padlock_editor.tabs.locking") },
-        { id: "key_holders", label: getText("settings.devious_padlock_editor.tabs.key_holders") },
-        { id: "note", label: getText("settings.devious_padlock_editor.tabs.note") },
-        { id: "advanced", label: getText("settings.devious_padlock_editor.tabs.advanced") }
-      ];
-      if (this.mode === "inspect-padlock") {
-        tabDefs.push({ id: "syncing", label: getText("settings.devious_padlock_editor.tabs.syncing") });
-      }
-      const tabsRow = document.createElement("div");
-      tabsRow.className = "dogs-ui-tabs";
-      for (const tab of tabDefs) {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = `dogs-ui-tab${this.activeTab === tab.id ? " is-active" : ""}`;
-        btn.textContent = tab.label;
-        btn.addEventListener("click", (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          if (this.activeTab === tab.id) return;
-          this.switchTab(tab.id);
-        });
-        tabsRow.appendChild(btn);
-      }
-      shell.appendChild(tabsRow);
-      this.headerContainer.appendChild(shell);
-    }
-    switchTab(nextTab) {
-      this.commitPendingMemberNumbers();
-      this.memberNumberInputElement = null;
-      this.cleanupTabListeners();
-      this.activeTab = nextTab;
-      this.renderHeader();
-      this.renderActiveTab();
-    }
-    createFooterBar() {
-      const footer = document.createElement("div");
-      footer.className = "dogs-ui-footer";
-      const statusSpan = document.createElement("span");
-      statusSpan.style.fontSize = "clamp(11px, 0.88vw, 14px)";
-      statusSpan.style.color = "#52525b";
-      statusSpan.style.fontWeight = "600";
-      this.permissionStatusElement = statusSpan;
-      const saveBtn = document.createElement("button");
-      saveBtn.type = "button";
-      saveBtn.className = "dogs-ui-btn dogs-ui-btn--primary";
-      saveBtn.textContent = getText("common.save");
-      saveBtn.style.minWidth = "180px";
-      saveBtn.addEventListener("click", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        void this.handleSave();
-      });
-      this.saveButtonElement = saveBtn;
-      footer.appendChild(statusSpan);
-      footer.appendChild(saveBtn);
-      this.refreshActionButtonStates();
-      return footer;
-    }
-    renderActiveTab() {
-      this.pincodeCombinationInputs = [];
-      this.saveButtonElement = null;
-      this.removePadlockButtonElement = null;
-      this.permissionStatusElement = null;
-      this.syncSelectionSummaryElement = null;
-      this.syncSubmitButtonElement = null;
-      if (this.activeTab === "syncing" && this.mode === "inspect-padlock") {
-        this.bodyContainer.style.display = "none";
-        this.bodyContainer.innerHTML = "";
-        this.syncBodyContainer.style.display = "block";
-        this.renderSyncingTab(this.syncBodyContainer);
-        return;
-      }
-      this.syncBodyContainer.style.display = "none";
-      this.syncBodyContainer.innerHTML = "";
-      this.bodyContainer.style.display = "block";
-      this.bodyContainer.innerHTML = "";
-      const panel = document.createElement("div");
-      panel.className = "dogs-ui-shell dogs-ui-panel";
-      const scrollBody = document.createElement("div");
-      scrollBody.className = "dogs-ui-scroll-body";
-      switch (this.activeTab) {
-        case "general":
-          this.renderGeneralTab(scrollBody);
-          break;
-        case "locking":
-          this.renderLockingTab(scrollBody);
-          break;
-        case "key_holders":
-          this.renderKeyHoldersTab(scrollBody);
-          break;
-        case "note":
-          this.renderNoteTab(scrollBody);
-          break;
-        case "advanced":
-          this.renderAdvancedTab(scrollBody);
-          break;
-      }
-      panel.appendChild(scrollBody);
-      panel.appendChild(this.createFooterBar());
-      this.bodyContainer.appendChild(panel);
-    }
-    renderGeneralTab(root2) {
-      this.generalKeyDownListener = this.generalKeyDown.bind(this);
-      window.addEventListener("keydown", this.generalKeyDownListener);
-      const grid = document.createElement("div");
-      grid.className = "dogs-ui-grid-2";
-      const leftCol = document.createElement("div");
-      leftCol.className = "dogs-ui-col";
-      const overviewCard = document.createElement("div");
-      overviewCard.className = "dogs-ui-card";
-      const overviewHeader = document.createElement("div");
-      overviewHeader.className = "dogs-ui-card-title";
-      overviewHeader.textContent = "Padlock Overview";
-      const cheatPill = document.createElement("span");
-      cheatPill.className = "dogs-ui-pill dogs-ui-pill--danger";
-      cheatPill.textContent = getText("settings.devious_padlock_editor.protected_from_cheats");
-      overviewHeader.appendChild(cheatPill);
-      overviewCard.appendChild(overviewHeader);
-      const statsGrid = document.createElement("div");
-      statsGrid.className = "dogs-ui-info-grid";
-      const addStat = (label, value) => {
-        const box = document.createElement("div");
-        box.className = "dogs-ui-stat";
-        const l = document.createElement("div");
-        l.className = "dogs-ui-stat-label";
-        l.textContent = label;
-        const v = document.createElement("div");
-        v.className = "dogs-ui-stat-value";
-        v.textContent = value;
-        v.title = value;
-        box.appendChild(l);
-        box.appendChild(v);
-        statsGrid.appendChild(box);
-      };
-      addStat(
-        getText("settings.devious_padlock_editor.member_number_on_padlock").replace(/:$/, ""),
-        this.getOwnerDisplayLabel()
-      );
-      addStat(
-        "Base Lock",
-        basePadlockNames[this.padlockSettings.baseLock ?? "ExclusivePadlock" /* EXCLUSIVE */]()
-      );
-      addStat(
-        "Minimum Role",
-        minimumRolesNames[this.padlockSettings.minimumRole ?? 0 /* EVERYONE_EXCEPT_WEARER */]()
-      );
-      addStat(
-        "Extra Member Numbers",
-        String(this.padlockSettings.memberNumbers?.length ?? 0)
-      );
-      overviewCard.appendChild(statsGrid);
-      leftCol.appendChild(overviewCard);
-      const rulesCard = document.createElement("div");
-      rulesCard.className = "dogs-ui-card";
-      const rulesTitle = document.createElement("div");
-      rulesTitle.className = "dogs-ui-card-title";
-      rulesTitle.textContent = getText("settings.devious_padlock_editor.padlock_can_be_unlocked");
-      rulesCard.appendChild(rulesTitle);
-      const rulesList = document.createElement("ol");
-      rulesList.className = "dogs-ui-list";
-      const ruleTexts = [
-        getText("settings.devious_padlock_editor.unlock_by_key_note"),
-        getText("settings.devious_padlock_editor.unlock_by_timer_note"),
-        getText("settings.devious_padlock_editor.unlock_by_code_note")
-      ];
-      for (const text of ruleTexts) {
-        const li = document.createElement("li");
-        li.textContent = text.replace(/^\d+\.\s*/, "");
-        rulesList.appendChild(li);
-      }
-      rulesCard.appendChild(rulesList);
-      leftCol.appendChild(rulesCard);
-      const rightCol = document.createElement("div");
-      rightCol.className = "dogs-ui-col";
-      if (this.padlockSettings.unlockTime) {
-        const timerCard = document.createElement("div");
-        timerCard.className = "dogs-ui-card";
-        const timerTitle = document.createElement("div");
-        timerTitle.className = "dogs-ui-card-title";
-        timerTitle.textContent = "Unlock Timer";
-        const remPill = document.createElement("span");
-        remPill.className = "dogs-ui-pill dogs-ui-pill--gold";
-        remPill.textContent = formatRemainingDuration(this.padlockSettings.unlockTime);
-        timerTitle.appendChild(remPill);
-        timerCard.appendChild(timerTitle);
-        const timerText = document.createElement("div");
-        timerText.className = "dogs-ui-callout dogs-ui-callout--gold";
-        timerText.textContent = `${getText("settings.devious_padlock_editor.timer_expires_at")} ${new Date(this.padlockSettings.unlockTime).toUTCString()}`;
-        timerCard.appendChild(timerText);
-        rightCol.appendChild(timerCard);
-      }
-      if (this.mode === "inspect-padlock" && typeof this.padlockSettings.combination?.hash === "string") {
-        const comboCard = document.createElement("div");
-        comboCard.className = "dogs-ui-card";
-        const comboTitle = document.createElement("div");
-        comboTitle.className = "dogs-ui-card-title";
-        comboTitle.textContent = getText("settings.devious_padlock_editor.enter_combination");
-        const typePill = document.createElement("span");
-        typePill.className = "dogs-ui-pill dogs-ui-pill--info";
-        typePill.textContent = this.padlockSettings.combination.type === "password" ? "Password" : "6-Digit PIN";
-        comboTitle.appendChild(typePill);
-        comboCard.appendChild(comboTitle);
-        if (this.padlockSettings.combination.type === "password") {
-          const pwInput = document.createElement("input");
-          pwInput.type = "text";
-          pwInput.className = "dogs-ui-input";
-          pwInput.placeholder = getText("settings.devious_padlock_editor.password_placeholder");
-          pwInput.value = this.combinationToUnlock.value;
-          stopBcKeyboardPropagation(pwInput);
-          pwInput.addEventListener("input", () => {
-            void this.checkCombination(pwInput);
-          });
-          comboCard.appendChild(pwInput);
-        } else {
-          const pinRow = document.createElement("div");
-          pinRow.className = "dogs-ui-pin-row";
-          this.pincodeCombinationInputs = [];
-          for (let i = 0; i < 6; i++) {
-            const input = document.createElement("input");
-            input.type = "text";
-            input.inputMode = "numeric";
-            input.maxLength = 1;
-            input.className = "dogs-ui-pin-box";
-            input.value = this.combinationToUnlock.value[i] ?? "";
-            input.addEventListener("keydown", (e) => {
-              e.stopPropagation();
-              if (e.key === "Backspace" && input.value === "" && i > 0) {
-                this.pincodeCombinationInputs[i - 1].value = "";
-                this.pincodeCombinationInputs[i - 1].focus();
-                e.preventDefault();
-              }
-            });
-            input.addEventListener("keypress", (e) => e.stopPropagation());
-            input.addEventListener("keyup", (e) => e.stopPropagation());
-            input.addEventListener("paste", (e) => {
-              e.preventDefault();
-              const pasted = (e.clipboardData?.getData("text") ?? "").replace(/\D/g, "").slice(0, 6);
-              if (!pasted) return;
-              for (let j = 0; j < 6; j++) {
-                this.pincodeCombinationInputs[j].value = pasted[j] ?? "";
-              }
-              if (pasted.length === 6) {
-                void this.checkCombination(this.pincodeCombinationInputs);
-              } else {
-                this.pincodeCombinationInputs[pasted.length]?.focus();
-              }
-            });
-            input.addEventListener("input", () => {
-              const digit = input.value.replace(/\D/g, "");
-              input.value = digit ? digit[0] : "";
-              if (!input.value) {
-                if (i > 0) this.pincodeCombinationInputs[i - 1].focus();
-                return;
-              }
-              const emptyInput = this.pincodeCombinationInputs.find((w) => w.value === "");
-              if (emptyInput) {
-                emptyInput.focus();
-              } else {
-                void this.checkCombination(this.pincodeCombinationInputs);
-              }
-            });
-            this.pincodeCombinationInputs.push(input);
-            pinRow.appendChild(input);
-          }
-          comboCard.appendChild(pinRow);
-        }
-        const removeBtn = document.createElement("button");
-        removeBtn.type = "button";
-        removeBtn.className = "dogs-ui-btn dogs-ui-btn--danger";
-        removeBtn.textContent = getText("settings.devious_padlock_editor.remove_padlock");
-        removeBtn.disabled = !this.combinationToUnlock.isCorrect;
-        removeBtn.addEventListener("click", async (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          if (!this.combinationToUnlock.isCorrect) return;
-          const confirmation = await dialogsManager.confirm({
-            message: getText("dialogs.confirm_padlock_removing")
-          });
-          if (!confirmation) return;
-          if (this.target.IsPlayer()) {
-            const currentItem = InventoryGet(Player, this.itemGroupName);
-            const itemName = currentItem ? smartGetItemName(currentItem) : this.itemGroupName;
-            delete modStorage.deviousPadlock.itemGroups[this.itemGroupName];
-            unsyncItemGroups([this.itemGroupName], false);
-            runDogsInternalAction(() => {
-              InventoryUnlock(Player, this.itemGroupName);
-              ChatRoomCharacterUpdate(Player);
-            });
-            syncStorage();
-            messagesManager.sendAction(
-              `${getNickname(Player)} entered the correct combination and devious padlock was unlocked on <possessive> ${itemName}`
-            );
-            this.exit();
-          } else {
-            messagesManager.sendPacket("removePadlock", {
-              groupName: this.itemGroupName,
-              combination: this.combinationToUnlock.value,
-              targetMemberNumber: this.target.MemberNumber
-            }, this.target.MemberNumber);
-            this.exit();
-          }
-        });
-        this.removePadlockButtonElement = removeBtn;
-        comboCard.appendChild(removeBtn);
-        rightCol.appendChild(comboCard);
-      }
-      if (this.mode === "inspect-padlock") {
-        const actionsCard = document.createElement("div");
-        actionsCard.className = "dogs-ui-card";
-        const actionsTitle = document.createElement("div");
-        actionsTitle.className = "dogs-ui-card-title";
-        actionsTitle.textContent = "Quick Actions";
-        actionsCard.appendChild(actionsTitle);
-        const actionsDesc = document.createElement("p");
-        actionsDesc.className = "dogs-ui-card-desc";
-        actionsDesc.textContent = "Save this padlock's configuration as a reusable DOGS profile so you can quickly apply it to other locks later.";
-        actionsCard.appendChild(actionsDesc);
-        const exportBtn = document.createElement("button");
-        exportBtn.type = "button";
-        exportBtn.className = "dogs-ui-btn";
-        exportBtn.textContent = getText("tooltips.export_profile");
-        exportBtn.addEventListener("click", async (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          const result = await dialogsManager.prompt({
-            message: getText("dialogs.name_of_profile")
-          });
-          if (result === false || result.trim() === "") return;
-          modStorage.deviousPadlock.profiles ??= [];
-          const configIndex = modStorage.deviousPadlock.profiles.findIndex((c) => c.name === result);
-          if (configIndex !== -1 && await dialogsManager.confirm({ message: getText("dialogs.confirm_profile_overwriting") }) === false) {
-            return;
-          }
-          const { owner, item, combination, lockTag, ...rest } = cloneDeep_default(this.padlockSettings);
-          const syncConfig = {
-            name: result,
-            ...rest
-          };
-          if (configIndex === -1) {
-            modStorage.deviousPadlock.profiles.push(syncConfig);
-          } else {
-            modStorage.deviousPadlock.profiles[configIndex] = syncConfig;
-          }
-          syncStorage();
-          toastsManager.success({
-            message: getText("toasts.profile_saved"),
-            duration: 3e3
-          });
-        });
-        actionsCard.appendChild(exportBtn);
-        rightCol.appendChild(actionsCard);
-      }
-      grid.appendChild(leftCol);
-      grid.appendChild(rightCol);
-      root2.appendChild(grid);
-    }
-    renderLockingTab(root2) {
-      const editable = this.canEdit();
-      const grid = document.createElement("div");
-      grid.className = "dogs-ui-grid-2";
-      const leftCol = document.createElement("div");
-      leftCol.className = "dogs-ui-col";
-      const comboCard = document.createElement("div");
-      comboCard.className = "dogs-ui-card";
-      const comboTitle = document.createElement("div");
-      comboTitle.className = "dogs-ui-card-title";
-      comboTitle.textContent = getText("settings.devious_padlock_editor.combination");
-      comboCard.appendChild(comboTitle);
-      const segRow = document.createElement("div");
-      segRow.className = "dogs-ui-segmented";
-      const comboInput = document.createElement("input");
-      comboInput.type = "text";
-      comboInput.className = "dogs-ui-input";
-      comboInput.placeholder = getText("settings.devious_padlock_editor.combination_placeholder");
-      comboInput.value = this.combinationToLock.value;
-      comboInput.disabled = !editable;
-      comboInput.maxLength = this.combinationToLock.type === "password" ? 25 : 6;
-      comboInput.inputMode = this.combinationToLock.type === "PIN-Code" ? "numeric" : "text";
-      stopBcKeyboardPropagation(comboInput);
-      comboInput.addEventListener("input", () => {
-        if (this.combinationToLock.type === "PIN-Code") {
-          comboInput.value = comboInput.value.replace(/\D/g, "").slice(0, 6);
-        }
-        this.combinationToLock.value = comboInput.value;
-        this.combinationToLock.wasChanged = true;
-      });
-      const createTypeBtn = (type, label) => {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = `dogs-ui-seg-btn${this.combinationToLock.type === type ? " is-active" : ""}`;
-        btn.textContent = label;
-        btn.disabled = !editable;
-        btn.addEventListener("click", (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          if (!editable || this.combinationToLock.type === type) return;
-          this.combinationToLock.type = type;
-          if (type === "PIN-Code") {
-            this.combinationToLock.value = this.combinationToLock.value.replace(/\D/g, "").slice(0, 6);
-          }
-          this.renderActiveTab();
-        });
-        return btn;
-      };
-      segRow.appendChild(createTypeBtn("password", getText("settings.devious_padlock_editor.password_placeholder")));
-      segRow.appendChild(createTypeBtn("PIN-Code", getText("settings.devious_padlock_editor.pin_placeholder")));
-      comboCard.appendChild(segRow);
-      comboCard.appendChild(comboInput);
-      const comboFooter = document.createElement("div");
-      comboFooter.className = "dogs-ui-row";
-      comboFooter.style.justifyContent = "space-between";
-      const comboHint = document.createElement("span");
-      comboHint.className = "dogs-ui-card-desc";
-      comboHint.textContent = this.combinationToLock.type === "PIN-Code" ? "Must be exactly 6 numeric digits." : "Up to 25 characters (letters, digits, !@#$%^&*).";
-      const resetComboBtn = document.createElement("button");
-      resetComboBtn.type = "button";
-      resetComboBtn.className = "dogs-ui-btn dogs-ui-btn--sm";
-      resetComboBtn.textContent = getText("common.reset");
-      resetComboBtn.disabled = !editable;
-      resetComboBtn.addEventListener("click", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        this.combinationToLock.value = "";
-        this.combinationToLock.wasChanged = true;
-        comboInput.value = "";
-        toastsManager.success({
-          message: getText("toasts.combination_reset"),
-          duration: 3e3
-        });
-      });
-      comboFooter.appendChild(comboHint);
-      comboFooter.appendChild(resetComboBtn);
-      comboCard.appendChild(comboFooter);
-      leftCol.appendChild(comboCard);
-      const baseLockCard = document.createElement("div");
-      baseLockCard.className = "dogs-ui-card";
-      const baseLockTitle = document.createElement("div");
-      baseLockTitle.className = "dogs-ui-card-title";
-      baseLockTitle.textContent = getText("settings.devious_padlock_editor.base_lock");
-      baseLockCard.appendChild(baseLockTitle);
-      const baseGrid = document.createElement("div");
-      baseGrid.className = "dogs-ui-option-grid";
-      for (const baseLock of Object.values(BasePadlock)) {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        const isSelected = (this.padlockSettings.baseLock ?? "ExclusivePadlock" /* EXCLUSIVE */) === baseLock;
-        const isDisabled = this.mode !== "edit-sync-config" && (!editable || !canUseBasePadlock(Player, this.target, this.padlockSettings.owner, baseLock));
-        btn.className = `dogs-ui-option-card${isSelected ? " is-active" : ""}`;
-        btn.textContent = basePadlockNames[baseLock]();
-        btn.disabled = isDisabled;
-        btn.addEventListener("click", (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          if (isDisabled) return;
-          this.padlockSettings.baseLock = baseLock;
-          this.padlockSettings.minimumRole = basePadlockMinimumRole(baseLock, this.padlockSettings.minimumRole);
-          if (baseLock !== "ExclusivePadlock" /* EXCLUSIVE */) {
-            this.padlockSettings.memberNumbers = [];
-          }
-          this.renderActiveTab();
-        });
-        baseGrid.appendChild(btn);
-      }
-      baseLockCard.appendChild(baseGrid);
-      const baseLockDesc = document.createElement("div");
-      baseLockDesc.className = "dogs-ui-callout";
-      baseLockDesc.textContent = getText("settings.devious_padlock_editor.base_lock_description");
-      baseLockCard.appendChild(baseLockDesc);
-      leftCol.appendChild(baseLockCard);
-      const rightCol = document.createElement("div");
-      rightCol.className = "dogs-ui-col";
-      const timerCard = document.createElement("div");
-      timerCard.className = "dogs-ui-card";
-      const timerTitle = document.createElement("div");
-      timerTitle.className = "dogs-ui-card-title";
-      timerTitle.textContent = getText("settings.devious_padlock_editor.unlock_time");
-      timerCard.appendChild(timerTitle);
-      const timerInput = document.createElement("input");
-      timerInput.type = "datetime-local";
-      timerInput.className = "dogs-ui-input";
-      timerInput.value = formatLocalDatetimeInput(this.padlockSettings.unlockTime);
-      timerInput.disabled = !editable;
-      stopBcKeyboardPropagation(timerInput);
-      const gmtPreview = document.createElement("div");
-      gmtPreview.className = "dogs-ui-callout dogs-ui-callout--gold";
-      const updateTimerPreview = () => {
-        if (this.padlockSettings.unlockTime) {
-          gmtPreview.style.display = "block";
-          gmtPreview.textContent = `GMT: ${new Date(this.padlockSettings.unlockTime).toUTCString()} (${formatRemainingDuration(this.padlockSettings.unlockTime)})`;
-        } else {
-          gmtPreview.style.display = "none";
-        }
-      };
-      updateTimerPreview();
-      timerInput.addEventListener("change", () => {
-        this.padlockSettings.unlockTime = timerInput.value ? new Date(timerInput.value).toISOString() : "";
-        updateTimerPreview();
-      });
-      timerCard.appendChild(timerInput);
-      const presetRow = document.createElement("div");
-      presetRow.className = "dogs-ui-row";
-      const presets = [
-        { label: "+15m", minutes: 15 },
-        { label: "+1h", minutes: 60 },
-        { label: "+6h", minutes: 360 },
-        { label: "+24h", minutes: 1440 }
-      ];
-      for (const preset of presets) {
-        const pBtn = document.createElement("button");
-        pBtn.type = "button";
-        pBtn.className = "dogs-ui-btn dogs-ui-btn--sm";
-        pBtn.textContent = preset.label;
-        pBtn.disabled = !editable;
-        pBtn.addEventListener("click", (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          if (!editable) return;
-          const existingMs = this.padlockSettings.unlockTime ? new Date(this.padlockSettings.unlockTime).getTime() : 0;
-          const baseMs = Number.isFinite(existingMs) && existingMs > Date.now() ? existingMs : Date.now();
-          const nextIso = new Date(baseMs + preset.minutes * 6e4).toISOString();
-          this.padlockSettings.unlockTime = nextIso;
-          timerInput.value = formatLocalDatetimeInput(nextIso);
-          updateTimerPreview();
-        });
-        presetRow.appendChild(pBtn);
-      }
-      const resetTimerBtn = document.createElement("button");
-      resetTimerBtn.type = "button";
-      resetTimerBtn.className = "dogs-ui-btn dogs-ui-btn--sm";
-      resetTimerBtn.textContent = getText("common.reset");
-      resetTimerBtn.style.marginLeft = "auto";
-      resetTimerBtn.disabled = !editable;
-      resetTimerBtn.addEventListener("click", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        this.padlockSettings.unlockTime = "";
-        timerInput.value = "";
-        updateTimerPreview();
-        toastsManager.success({
-          message: getText("toasts.timer_reset"),
-          duration: 3e3
-        });
-      });
-      presetRow.appendChild(resetTimerBtn);
-      timerCard.appendChild(presetRow);
-      timerCard.appendChild(gmtPreview);
-      rightCol.appendChild(timerCard);
-      const extraMethodsCard = document.createElement("div");
-      extraMethodsCard.className = "dogs-ui-card";
-      const extraTitle = document.createElement("div");
-      extraTitle.className = "dogs-ui-card-title";
-      extraTitle.textContent = "Additional Unlock Methods";
-      extraMethodsCard.appendChild(extraTitle);
-      const extraText = document.createElement("p");
-      extraText.className = "dogs-ui-card-desc";
-      extraText.textContent = getText("settings.devious_padlock_editor.additional_unlock_methods");
-      extraMethodsCard.appendChild(extraText);
-      rightCol.appendChild(extraMethodsCard);
-      grid.appendChild(leftCol);
-      grid.appendChild(rightCol);
-      root2.appendChild(grid);
-    }
-    renderKeyHoldersTab(root2) {
-      const editable = this.canEdit();
-      const grid = document.createElement("div");
-      grid.className = "dogs-ui-grid-2";
-      const leftCol = document.createElement("div");
-      leftCol.className = "dogs-ui-col";
-      const roleCard = document.createElement("div");
-      roleCard.className = "dogs-ui-card";
-      const roleTitle = document.createElement("div");
-      roleTitle.className = "dogs-ui-card-title";
-      roleTitle.textContent = getText("settings.devious_padlock_editor.minimum_role");
-      roleCard.appendChild(roleTitle);
-      const roleGrid = document.createElement("div");
-      roleGrid.className = "dogs-ui-option-grid";
-      for (const role of minimumRolesOrder) {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        const isSelected = (this.padlockSettings.minimumRole ?? 0 /* EVERYONE_EXCEPT_WEARER */) === role;
-        const isDisabled = this.mode !== "edit-sync-config" && (!editable || !canSetKeyHolderMinimumRole(Player, this.target, role) || !!this.padlockSettings.baseLock && basePadlockMinimumRole(this.padlockSettings.baseLock, role) !== role);
-        btn.className = `dogs-ui-option-card${isSelected ? " is-active" : ""}`;
-        btn.textContent = minimumRolesNames[role]();
-        btn.disabled = isDisabled;
-        btn.addEventListener("click", (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          if (isDisabled) return;
-          this.padlockSettings.minimumRole = role;
-          this.renderActiveTab();
-        });
-        roleGrid.appendChild(btn);
-      }
-      roleCard.appendChild(roleGrid);
-      const roleDesc = document.createElement("div");
-      roleDesc.className = "dogs-ui-callout";
-      roleDesc.textContent = getText("settings.devious_padlock_editor.minimum_role_description");
-      roleCard.appendChild(roleDesc);
-      leftCol.appendChild(roleCard);
-      const rightCol = document.createElement("div");
-      rightCol.className = "dogs-ui-col";
-      const memberCard = document.createElement("div");
-      memberCard.className = "dogs-ui-card";
-      this.renderMemberNumbersCardContent(memberCard);
-      rightCol.appendChild(memberCard);
-      grid.appendChild(leftCol);
-      grid.appendChild(rightCol);
-      root2.appendChild(grid);
-    }
-    renderMemberNumbersCardContent(card) {
-      const isLockedDisabled = !this.canEdit() || this.padlockSettings.baseLock !== "ExclusivePadlock" /* EXCLUSIVE */;
-      card.innerHTML = "";
-      const header = document.createElement("div");
-      header.className = "dogs-ui-card-title";
-      header.textContent = getText("settings.devious_padlock_editor.member_numbers");
-      const clearBtn = document.createElement("button");
-      clearBtn.type = "button";
-      clearBtn.className = "dogs-ui-btn dogs-ui-btn--sm";
-      clearBtn.textContent = "Clear All";
-      clearBtn.disabled = isLockedDisabled || (this.padlockSettings.memberNumbers?.length ?? 0) === 0;
-      clearBtn.addEventListener("click", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        if (isLockedDisabled) return;
-        this.padlockSettings.memberNumbers = [];
-        this.renderMemberNumbersCardContent(card);
-      });
-      header.appendChild(clearBtn);
-      card.appendChild(header);
-      const desc = document.createElement("p");
-      desc.className = "dogs-ui-card-desc";
-      desc.textContent = getText("settings.devious_padlock_editor.member_numbers_description");
-      card.appendChild(desc);
-      const inputRow = document.createElement("div");
-      inputRow.style.display = "flex";
-      inputRow.style.gap = "8px";
-      inputRow.style.alignItems = "center";
-      const input = document.createElement("input");
-      input.type = "text";
-      input.inputMode = "numeric";
-      input.className = "dogs-ui-input";
-      input.placeholder = isLockedDisabled ? "Available only for Exclusive Padlock" : "Enter member number(s) and press Enter...";
-      input.disabled = isLockedDisabled;
-      this.memberNumberInputElement = input;
-      const addNumbersFromInput = () => {
-        if (isLockedDisabled) return;
-        const raw = input.value.trim();
-        if (!raw) return;
-        const parts = raw.split(/[\s,;]+/).filter(Boolean);
-        const current = new Set(this.padlockSettings.memberNumbers ?? []);
-        let invalidFound = false;
-        for (const part of parts) {
-          if (/^\d+$/.test(part)) {
-            const num = Number.parseInt(part, 10);
-            if (Number.isInteger(num) && num >= 0) {
-              current.add(num);
-            }
-          } else {
-            invalidFound = true;
-          }
-        }
-        if (invalidFound) {
-          toastsManager.error({
-            message: "Please enter valid numeric member numbers only.",
-            duration: 2500
-          });
-          return;
-        }
-        this.padlockSettings.memberNumbers = [...current];
-        input.value = "";
-        this.renderMemberNumbersCardContent(card);
-        this.memberNumberInputElement?.focus();
-      };
-      const stopKeys = (e) => {
-        e.stopPropagation();
-        if (e.type === "keydown" && e.key === "Enter") {
-          e.preventDefault();
-          addNumbersFromInput();
-        }
-      };
-      input.addEventListener("keydown", stopKeys);
-      input.addEventListener("keypress", stopKeys);
-      input.addEventListener("keyup", stopKeys);
-      input.addEventListener("input", () => {
-        const sanitized = input.value.replace(/[^\d\s,;]/g, "");
-        if (sanitized !== input.value) {
-          input.value = sanitized;
-        }
-      });
-      const addBtn = document.createElement("button");
-      addBtn.type = "button";
-      addBtn.className = "dogs-ui-btn dogs-ui-btn--primary";
-      addBtn.textContent = "Add";
-      addBtn.disabled = isLockedDisabled;
-      addBtn.addEventListener("click", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        addNumbersFromInput();
-      });
-      inputRow.appendChild(input);
-      inputRow.appendChild(addBtn);
-      card.appendChild(inputRow);
-      const chipBox = document.createElement("div");
-      chipBox.className = "dogs-ui-chip-box";
-      const numbers = this.padlockSettings.memberNumbers ?? [];
-      if (numbers.length === 0) {
-        const emptyEl = document.createElement("div");
-        emptyEl.className = "dogs-ui-card-desc";
-        emptyEl.textContent = isLockedDisabled ? "Disabled because Base Lock is not set to Exclusive Padlock." : "No member numbers added yet.";
-        chipBox.appendChild(emptyEl);
-      } else {
-        for (const memberNum of numbers) {
-          const chip = document.createElement("div");
-          chip.className = "dogs-ui-chip";
-          const roomChar = Array.isArray(ChatRoomCharacter) ? ChatRoomCharacter.find((c) => c.MemberNumber === memberNum) : void 0;
-          const label = document.createElement("span");
-          label.textContent = roomChar ? `${memberNum} (${getNickname(roomChar)})` : String(memberNum);
-          chip.appendChild(label);
-          if (!isLockedDisabled) {
-            const removeBtn = document.createElement("button");
-            removeBtn.type = "button";
-            removeBtn.className = "dogs-ui-chip-remove";
-            removeBtn.textContent = "\xD7";
-            removeBtn.title = `Remove ${memberNum}`;
-            removeBtn.addEventListener("click", (e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              this.padlockSettings.memberNumbers = (this.padlockSettings.memberNumbers ?? []).filter((n) => n !== memberNum);
-              this.renderMemberNumbersCardContent(card);
-            });
-            chip.appendChild(removeBtn);
-          }
-          chipBox.appendChild(chip);
-        }
-      }
-      card.appendChild(chipBox);
-    }
-    renderNoteTab(root2) {
-      const editable = this.canEdit();
-      const card = document.createElement("div");
-      card.className = "dogs-ui-card";
-      card.style.flex = "1";
-      const titleRow = document.createElement("div");
-      titleRow.className = "dogs-ui-card-title";
-      titleRow.textContent = getText("settings.devious_padlock_editor.tabs.note");
-      const counter = document.createElement("span");
-      counter.className = "dogs-ui-pill dogs-ui-pill--neutral";
-      counter.textContent = `${(this.padlockSettings.note ?? "").length} chars`;
-      titleRow.appendChild(counter);
-      card.appendChild(titleRow);
-      const textarea = document.createElement("textarea");
-      textarea.className = "dogs-ui-textarea";
-      textarea.style.flex = "1";
-      textarea.style.minHeight = "360px";
-      textarea.value = this.padlockSettings.note ?? "";
-      textarea.placeholder = getText("settings.devious_padlock_editor.note_placeholder");
-      textarea.disabled = !editable;
-      stopBcKeyboardPropagation(textarea);
-      textarea.addEventListener("input", () => {
-        this.padlockSettings.note = textarea.value;
-        counter.textContent = `${textarea.value.length} chars`;
-      });
-      card.appendChild(textarea);
-      root2.appendChild(card);
-    }
-    createModernSwitchRow(options) {
-      const row = document.createElement("div");
-      row.className = `dogs-ui-switch-row${options.disabled ? " is-disabled" : ""}`;
-      const textWrap = document.createElement("div");
-      textWrap.style.display = "flex";
-      textWrap.style.flexDirection = "column";
-      textWrap.style.gap = "3px";
-      const titleEl = document.createElement("div");
-      titleEl.style.fontWeight = "700";
-      titleEl.style.fontSize = "clamp(12px, 0.96vw, 15.5px)";
-      titleEl.style.color = "#111827";
-      titleEl.textContent = options.title;
-      const descEl = document.createElement("div");
-      descEl.className = "dogs-ui-card-desc";
-      descEl.textContent = options.description;
-      textWrap.appendChild(titleEl);
-      textWrap.appendChild(descEl);
-      const track = document.createElement("div");
-      track.className = `dogs-ui-switch-track${options.checked ? " is-on" : ""}`;
-      const thumb = document.createElement("div");
-      thumb.className = "dogs-ui-switch-thumb";
-      track.appendChild(thumb);
-      row.appendChild(textWrap);
-      row.appendChild(track);
-      if (!options.disabled) {
-        row.addEventListener("click", (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          options.onToggle(!options.checked);
-        });
-      }
-      return row;
-    }
-    renderAdvancedTab(root2) {
-      const editable = this.canEdit();
-      const card = document.createElement("div");
-      card.className = "dogs-ui-card";
-      const title = document.createElement("div");
-      title.className = "dogs-ui-card-title";
-      title.textContent = "Anti-Cheat & Security";
-      card.appendChild(title);
-      card.appendChild(this.createModernSwitchRow({
-        title: getText("settings.devious_padlock_editor.prevent_cheat_commands"),
-        description: "Blocks known escape and cheat chat commands while this padlock is active.",
-        checked: Boolean(this.padlockSettings.preventCheatCommands),
-        disabled: !editable,
-        onToggle: (nextVal) => {
-          this.padlockSettings.preventCheatCommands = nextVal;
-          this.renderHeader();
-          this.renderActiveTab();
-        }
-      }));
-      card.appendChild(this.createModernSwitchRow({
-        title: "Prevent cheat mod buttons & bypasses",
-        description: "Blocks unauthorized release, unlock, item-swap, outfit-override, and force-leave bypasses from external mods.",
-        checked: Boolean(this.padlockSettings.preventCheatButtons),
-        disabled: !editable,
-        onToggle: (nextVal) => {
-          this.padlockSettings.preventCheatButtons = nextVal;
-          this.renderHeader();
-          this.renderActiveTab();
-        }
-      }));
-      const info = document.createElement("div");
-      info.className = "dogs-ui-callout dogs-ui-callout--info";
-      info.textContent = "Automatic lock reapplying always stays enabled. Official Bondage Club safewords and authorized keyholders continue to work normally.";
-      card.appendChild(info);
-      root2.appendChild(card);
-    }
-    renderSyncingTab(root2) {
-      this.syncingClickListener = this.syncingClick.bind(this);
-      window.addEventListener("click", this.syncingClickListener);
-      this.syncingSelectedProfileName = getText("settings.devious_padlock_editor.current_config");
-      const { item, owner, lockTag, ...rest } = this.padlockSettings;
-      this.syncingSelectedProfile ??= {
-        padlockSettings: cloneDeep_default(rest)
-      };
-      this.syncingSelectedProfile.padlockSettings = cloneDeep_default(rest);
-      this.syncingSelectedProfile.settings = void 0;
-      const panel = document.createElement("div");
-      panel.className = "dogs-ui-shell dogs-ui-panel";
-      const scrollBody = document.createElement("div");
-      scrollBody.className = "dogs-ui-scroll-body";
-      const profileCard = document.createElement("div");
-      profileCard.className = "dogs-ui-card";
-      const profileTitle = document.createElement("div");
-      profileTitle.className = "dogs-ui-card-title";
-      profileTitle.textContent = getText("settings.devious_padlock_editor.profile_heading");
-      profileCard.appendChild(profileTitle);
-      const selectEl = document.createElement("select");
-      selectEl.className = "dogs-ui-select";
-      const currentOption = document.createElement("option");
-      currentOption.value = getText("settings.devious_padlock_editor.current_config");
-      currentOption.textContent = getText("settings.devious_padlock_editor.current_config_description");
-      selectEl.appendChild(currentOption);
-      for (const prof of modStorage.deviousPadlock.profiles ?? []) {
-        const opt = document.createElement("option");
-        opt.value = prof.name;
-        opt.textContent = prof.name;
-        selectEl.appendChild(opt);
-      }
-      selectEl.value = this.syncingSelectedProfileName;
-      selectEl.addEventListener("change", async () => {
-        const configName = selectEl.value;
-        if (configName === getText("settings.devious_padlock_editor.current_config") || configName === "Current Config") {
-          const { item: _item, owner: _owner, lockTag: _lockTag, ...currentRest } = this.padlockSettings;
-          this.syncingSelectedProfile.padlockSettings = cloneDeep_default(currentRest);
-          this.syncingSelectedProfile.settings = void 0;
-          this.syncingSelectedProfileName = configName;
-          return;
-        }
-        const profile = modStorage.deviousPadlock.profiles?.find((c) => c.name === configName);
-        if (!profile) return;
-        const { name, combination, ...profileRest } = profile;
-        const settings = cloneDeep_default(profileRest);
-        if (combination && combination.value.trim() !== "") {
-          settings.combination = {
-            type: combination.type,
-            hash: await hashCombination(combination.value)
-          };
-        }
-        this.syncingSelectedProfile.padlockSettings = settings;
-        this.syncingSelectedProfile.settings = profile;
-        this.syncingSelectedProfileName = configName;
-      });
-      profileCard.appendChild(selectEl);
-      const syncDesc = document.createElement("div");
-      syncDesc.className = "dogs-ui-callout";
-      syncDesc.textContent = getText("settings.devious_padlock_editor.sync_description");
-      profileCard.appendChild(syncDesc);
-      scrollBody.appendChild(profileCard);
-      const legendCard = document.createElement("div");
-      legendCard.className = "dogs-ui-card";
-      const legendTitle = document.createElement("div");
-      legendTitle.className = "dogs-ui-card-title";
-      legendTitle.textContent = "Zone Highlights (Right Preview)";
-      legendCard.appendChild(legendTitle);
-      const legendGrid = document.createElement("div");
-      legendGrid.className = "dogs-ui-legend-grid";
-      const legendItems = [
-        { color: "#10b981" /* CAN_BE_SYNCED */, label: getText("settings.devious_padlock_editor.zones_you_can_sync") },
-        { color: "#ef4444" /* LIMITED */, label: getText("settings.devious_padlock_editor.zones_you_cant_sync") },
-        { color: "#06b6d4" /* TO_SYNC */, label: getText("settings.devious_padlock_editor.zones_to_sync") },
-        { color: "#2563eb" /* SYNCED */, label: getText("settings.devious_padlock_editor.zones_already_synced") }
-      ];
-      for (const itemInfo of legendItems) {
-        const row = document.createElement("div");
-        row.className = "dogs-ui-legend-item";
-        const dot = document.createElement("span");
-        dot.className = "dogs-ui-legend-dot";
-        dot.style.background = itemInfo.color;
-        const txt = document.createElement("span");
-        txt.textContent = itemInfo.label;
-        row.appendChild(dot);
-        row.appendChild(txt);
-        legendGrid.appendChild(row);
-      }
-      legendCard.appendChild(legendGrid);
-      const selectionSummary = document.createElement("div");
-      selectionSummary.className = "dogs-ui-callout dogs-ui-callout--info";
-      this.syncSelectionSummaryElement = selectionSummary;
-      legendCard.appendChild(selectionSummary);
-      scrollBody.appendChild(legendCard);
-      panel.appendChild(scrollBody);
-      const syncFooter = document.createElement("div");
-      syncFooter.className = "dogs-ui-footer";
-      const clearSelBtn = document.createElement("button");
-      clearSelBtn.type = "button";
-      clearSelBtn.className = "dogs-ui-btn";
-      clearSelBtn.textContent = "Clear Selection";
-      clearSelBtn.addEventListener("click", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        this.zoneNamesToSync = [];
-        this.updateSyncSelectionSummary();
-      });
-      const syncBtn = document.createElement("button");
-      syncBtn.type = "button";
-      syncBtn.className = "dogs-ui-btn dogs-ui-btn--primary";
-      syncBtn.textContent = getText("settings.devious_padlock_editor.sync_padlocks");
-      syncBtn.style.minWidth = "200px";
-      syncBtn.addEventListener("click", async (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        if (this.zoneNamesToSync.length === 0) return;
-        const { combination, ...restSync } = this.syncingSelectedProfile.padlockSettings;
-        const config = {
-          baseLock: restSync.baseLock,
-          minimumRole: restSync.minimumRole,
-          memberNumbers: restSync.memberNumbers,
-          note: restSync.note,
-          preventCheatCommands: restSync.preventCheatCommands,
-          preventCheatButtons: restSync.preventCheatButtons,
-          unlockTime: restSync.unlockTime
-        };
-        if (this.syncingSelectedProfile.settings?.combination) {
-          config.combinationToLock = {
-            type: this.syncingSelectedProfile.settings.combination.type,
-            value: this.syncingSelectedProfile.settings.combination.value
-          };
-        } else if (!this.syncingSelectedProfile.settings && this.combinationToLock.wasChanged) {
-          config.combinationToLock = {
-            type: this.combinationToLock.type,
-            value: this.combinationToLock.value
-          };
-        }
-        if (this.target.IsPlayer()) {
-          const localConfig = cloneDeep_default(this.syncingSelectedProfile.padlockSettings);
-          if (!this.syncingSelectedProfile.settings && this.combinationToLock.wasChanged) {
-            if (this.combinationToLock.value.trim() === "") {
-              delete localConfig.combination;
-            } else {
-              localConfig.combination = {
-                type: this.combinationToLock.type,
-                hash: await hashCombination(this.combinationToLock.value)
-              };
-            }
-          }
-          syncPadlockConfigurationWithItemGroups(this.zoneNamesToSync, localConfig);
-        } else {
-          messagesManager.sendPacket("syncPadlockConfigurations", {
-            groupNames: this.zoneNamesToSync,
-            settings: config,
-            targetMemberNumber: this.target.MemberNumber
-          }, this.target.MemberNumber);
-        }
-        this.exit();
-        toastsManager.success({
-          message: getText("toasts.profile_applied"),
-          duration: 3e3
-        });
-      });
-      this.syncSubmitButtonElement = syncBtn;
-      syncFooter.appendChild(clearSelBtn);
-      syncFooter.appendChild(syncBtn);
-      panel.appendChild(syncFooter);
-      root2.appendChild(panel);
-      this.updateSyncSelectionSummary();
-    }
-    drawSyncingCanvas() {
-      if (!this.syncTabCanvasCharacter || !this.syncingSelectedProfile) return;
-      DrawCharacter(this.syncTabCanvasCharacter, 1550, 125, 0.85, true);
-      for (const group of AssetGroup) {
-        if (!Array.isArray(group.Zone) || !group.IsItem()) continue;
-        const groupItem = InventoryGet(this.target, group.Name);
-        if (!groupItem || !isDeviousLock(groupItem, this.target)) continue;
-        let borderColor;
-        let fillColor;
-        if (hasKeyToPadlock(group.Name, Player, this.target) && (this.syncingSelectedProfile.padlockSettings.baseLock === void 0 || canUseBasePadlock(Player, this.target, this.padlockSettings.owner, this.syncingSelectedProfile.padlockSettings.baseLock)) && (this.syncingSelectedProfile.padlockSettings.minimumRole === void 0 || canSetKeyHolderMinimumRole(Player, this.target, this.syncingSelectedProfile.padlockSettings.minimumRole))) {
-          if (this.zoneNamesToSync.includes(group.Name)) {
-            borderColor = "#06b6d4" /* TO_SYNC */;
-            fillColor = "#06b6d43d" /* TO_SYNC */;
-          } else {
-            borderColor = "#10b981" /* CAN_BE_SYNCED */;
-            fillColor = "#10b9813d" /* CAN_BE_SYNCED */;
-          }
-        } else {
-          borderColor = "#ef4444" /* LIMITED */;
-          fillColor = "#ef44442e" /* LIMITED */;
-        }
-        if (isItemGroupSyncedWithConfig(this.target, group.Name, this.syncingSelectedProfile.padlockSettings)) {
-          borderColor = "#2563eb" /* SYNCED */;
-          fillColor = "#2563eb2e" /* SYNCED */;
-        }
-        DrawAssetGroupZone(
-          this.syncTabCanvasCharacter,
-          group.Zone,
-          0.85,
-          1550,
-          125,
-          this.syncTabCanvasCharacter.HeightRatio,
-          borderColor,
-          group.Name === this.itemGroupName ? 3 + Math.sin(Date.now() / 200) * 0.85 : 2.5,
-          fillColor
-        );
-      }
-    }
     onLoad() {
-      ensureModernEditorStyles();
       this.syncTabCanvasCharacter = CharacterCreate(Player.AssetFamily, CharacterType.NPC, "LC_CanvasCharacter");
       ServerAppearanceLoadFromBundle(
         this.syncTabCanvasCharacter,
@@ -10139,36 +8548,783 @@ One of mods you are using is using an old version of SDK. It will work for now b
         ServerAppearanceBundle(this.mode === "inspect-padlock" ? this.target.Appearance : Player.Appearance)
       );
       CharacterRefresh(this.syncTabCanvasCharacter);
-      this.headerContainer = this.createContainer({
-        x: 65,
-        y: 45,
-        width: 1715,
-        height: 112
+      this.saveButtonElement = this.createButton({
+        anchor: "bottom-right",
+        x: 80,
+        y: 50,
+        width: 400,
+        padding: 4,
+        variant: "filled",
+        text: getText("common.save"),
+        isDisabled: () => !this.canEdit(),
+        onClick: async () => {
+          if (this.mode === "inspect-padlock") {
+            const updateConfig = this.buildCleanUpdateData();
+            if (this.target.IsPlayer()) {
+              const result = await validatePadlockSettingsUpdate(Player, updateConfig, this.itemGroupName);
+              if (result.valid) {
+                await changePadlockSettings(this.itemGroupName, result.data);
+                const currentItem = InventoryGet(Player, this.itemGroupName);
+                if (currentItem) {
+                  const itemName = smartGetItemName(currentItem);
+                  messagesManager.sendAction(
+                    `${getNickname(Player)} changed devious padlock's configurations on <possessive> ${itemName}`
+                  );
+                }
+              }
+            } else {
+              messagesManager.sendPacket("changePadlockSettings", {
+                groupName: this.itemGroupName,
+                config: updateConfig,
+                targetMemberNumber: this.target.MemberNumber
+              }, this.target.MemberNumber);
+            }
+          } else {
+            this.commitPendingMemberNumbers();
+            const { item, owner, combination, lockTag, ...rest } = this.padlockSettings;
+            const profile = {
+              ...rest,
+              name: this.currentSyncConfigName,
+              combination: {
+                type: this.combinationToLock.type,
+                value: this.combinationToLock.value
+              }
+            };
+            const configIndex = (modStorage.deviousPadlock.profiles ?? []).findIndex((c) => c.name === this.currentSyncConfigName);
+            if (configIndex === -1) {
+              modStorage.deviousPadlock.profiles?.push(profile);
+            } else {
+              modStorage.deviousPadlock.profiles[configIndex] = profile;
+            }
+            syncStorage();
+            toastsManager.success({
+              message: getText("toasts.profile_saved"),
+              duration: 3e3
+            });
+          }
+          this.exit();
+        }
       });
-      this.bodyContainer = this.createContainer({
+      this.createTabs({
         x: 65,
-        y: 170,
-        width: 1870,
-        height: 785
+        y: 60,
+        width: 1725,
+        tabs: [
+          {
+            name: getText("settings.devious_padlock_editor.tabs.general"),
+            load: () => {
+              this.generalKeyDownListener = this.generalKeyDown.bind(this);
+              window.addEventListener("keydown", this.generalKeyDownListener);
+              this.createText({
+                text: getText("settings.devious_padlock_editor.protected_from_cheats"),
+                x: 100,
+                y: 200,
+                width: 500,
+                withBackground: true,
+                color: "red",
+                padding: 2
+              }).style.textAlign = "center";
+              this.createText({
+                text: getText("settings.devious_padlock_editor.member_number_on_padlock") + " " + this.padlockSettings.owner,
+                width: 800,
+                x: 100,
+                y: 400
+              });
+              this.createText({
+                x: 100,
+                y: 480,
+                text: getText("settings.devious_padlock_editor.padlock_can_be_unlocked")
+              }).style.fontWeight = "bold";
+              this.createText({
+                x: 140,
+                y: 540,
+                width: 800,
+                text: getText("settings.devious_padlock_editor.unlock_by_key_note")
+              });
+              this.createText({
+                x: 140,
+                y: 730,
+                width: 800,
+                text: getText("settings.devious_padlock_editor.unlock_by_timer_note")
+              });
+              this.createText({
+                x: 140,
+                y: 830,
+                width: 800,
+                text: getText("settings.devious_padlock_editor.unlock_by_code_note")
+              });
+              if (this.mode === "inspect-padlock") {
+                this.createButton({
+                  icon: "Icons/Copy.png",
+                  anchor: "bottom-right",
+                  x: 80,
+                  y: 210,
+                  width: 90,
+                  height: 90,
+                  tooltip: {
+                    text: getText("tooltips.export_profile"),
+                    position: "left"
+                  },
+                  onClick: async () => {
+                    const result = await dialogsManager.prompt({
+                      message: getText("dialogs.name_of_profile")
+                    });
+                    if (result === false || result.trim() === "") return;
+                    modStorage.deviousPadlock.profiles ??= [];
+                    const configIndex = modStorage.deviousPadlock.profiles.findIndex((c) => c.name === result);
+                    if (configIndex !== -1 && await dialogsManager.confirm({ message: getText("dialogs.confirm_profile_overwriting") }) === false) return;
+                    const { owner, item, combination, lockTag, ...rest } = cloneDeep_default(this.padlockSettings);
+                    const syncConfig = {
+                      name: result,
+                      ...rest
+                    };
+                    if (configIndex === -1) {
+                      modStorage.deviousPadlock.profiles.push(syncConfig);
+                    } else {
+                      modStorage.deviousPadlock.profiles[configIndex] = syncConfig;
+                    }
+                    syncStorage();
+                  }
+                });
+              }
+              if (this.mode === "inspect-padlock" && typeof this.padlockSettings.combination?.hash === "string") {
+                this.createText({
+                  text: getText("settings.devious_padlock_editor.enter_combination"),
+                  anchor: "top-right",
+                  x: 400,
+                  y: 220,
+                  width: 400
+                });
+                if (this.padlockSettings.combination.type === "password") {
+                  const combination = this.createInput({
+                    anchor: "top-right",
+                    x: 400,
+                    y: 280,
+                    width: 400,
+                    padding: 2,
+                    placeholder: this.padlockSettings.combination.type === "password" ? getText("settings.devious_padlock_editor.password_placeholder") : getText("settings.devious_padlock_editor.pin_placeholder"),
+                    value: this.combinationToUnlock.value,
+                    onInput: () => this.checkCombination(combination)
+                  });
+                } else {
+                  this.pincodeCombinationInputs = [];
+                  for (let i = 0; i < 6; i++) {
+                    const input = this.createInput({
+                      anchor: "top-right",
+                      x: 700 - i * 90,
+                      y: 320,
+                      padding: 1,
+                      width: 60,
+                      height: 80,
+                      value: this.combinationToUnlock.value[i] ?? "",
+                      onInput: () => {
+                        if (input.value === "") return this.pincodeCombinationInputs[i - 1 === -1 ? 0 : i - 1].focus();
+                        if (!Number.isInteger(parseInt(input.value))) return input.value = "";
+                        if (input.value.length > 1) return input.value = input.value[0];
+                        const emptyInput = this.pincodeCombinationInputs.find((w) => w.value === "");
+                        if (emptyInput) {
+                          emptyInput.focus();
+                        } else {
+                          this.checkCombination(this.pincodeCombinationInputs);
+                        }
+                      }
+                    });
+                    input.setAttribute("maxlength", 1);
+                    this.pincodeCombinationInputs.push(input);
+                  }
+                }
+                this.createButton({
+                  text: getText("settings.devious_padlock_editor.remove_padlock"),
+                  anchor: "top-right",
+                  x: 400,
+                  y: 450,
+                  padding: 2,
+                  isDisabled: () => !this.combinationToUnlock.isCorrect,
+                  onClick: async () => {
+                    const confirmation = await dialogsManager.confirm({
+                      message: getText("dialogs.confirm_padlock_removing")
+                    });
+                    if (!confirmation) return;
+                    if (this.target.IsPlayer()) {
+                      if (this.combinationToUnlock.isCorrect) {
+                        const currentItem = InventoryGet(Player, this.itemGroupName);
+                        const itemName = currentItem ? smartGetItemName(currentItem) : this.itemGroupName;
+                        delete modStorage.deviousPadlock.itemGroups[this.itemGroupName];
+                        unsyncItemGroups([this.itemGroupName], false);
+                        runDogsInternalAction(() => InventoryUnlock(Player, this.itemGroupName));
+                        ChatRoomCharacterUpdate(Player);
+                        syncStorage();
+                        messagesManager.sendAction(
+                          `${getNickname(Player)} entered the correct combination and devious padlock was unlocked on <possessive> ${itemName}`
+                        );
+                        this.exit();
+                      }
+                    } else {
+                      messagesManager.sendPacket("removePadlock", {
+                        groupName: this.itemGroupName,
+                        combination: this.combinationToUnlock.value,
+                        targetMemberNumber: this.target.MemberNumber
+                      }, this.target.MemberNumber);
+                      this.exit();
+                    }
+                  }
+                });
+              }
+              if (this.padlockSettings.unlockTime) {
+                this.createText({
+                  text: `${getText("settings.devious_padlock_editor.timer_expires_at")} ${new Date(this.padlockSettings.unlockTime).toUTCString()}`,
+                  x: 1200,
+                  y: 600,
+                  width: 650
+                });
+              }
+            },
+            unload: () => {
+              if (this.generalKeyDownListener) window.removeEventListener("keydown", this.generalKeyDownListener);
+            }
+          },
+          {
+            name: getText("settings.devious_padlock_editor.tabs.locking"),
+            run: () => {
+              this.drawPolylineArrow({
+                points: [
+                  { x: 1500, y: 540 },
+                  { x: 800, y: 540 }
+                ]
+              });
+              this.drawPolylineArrow({
+                points: [
+                  { x: 1700, y: 500 },
+                  { x: 1700, y: 430 }
+                ]
+              });
+              this.drawPolylineArrow({
+                points: [
+                  { x: 950, y: 900 },
+                  { x: 800, y: 900 }
+                ]
+              });
+            },
+            load: () => {
+              this.createText({
+                text: getText("settings.devious_padlock_editor.combination"),
+                width: 850,
+                x: 100,
+                y: 220,
+                withBackground: true,
+                padding: 2
+              });
+              const combinationTypeBtn = this.createButton({
+                text: `${getText("settings.devious_padlock_editor.type_label")} ${this.combinationToLock.type === "password" ? getText("settings.devious_padlock_editor.password_placeholder") : getText("settings.devious_padlock_editor.pin_placeholder")}`,
+                width: 850,
+                x: 100,
+                y: 325,
+                padding: 2,
+                isDisabled: () => !this.canEdit(),
+                onClick: () => {
+                  this.combinationToLock.type = this.combinationToLock.type === "password" ? "PIN-Code" : "password";
+                  combinationTypeBtn.textContent = `${getText("settings.devious_padlock_editor.type_label")} ${this.combinationToLock.type === "password" ? getText("settings.devious_padlock_editor.password_placeholder") : getText("settings.devious_padlock_editor.pin_placeholder")}`;
+                  combination.setAttribute("maxlength", this.combinationToLock.type === "password" ? "25" : "6");
+                  combination.setAttribute("minlength", this.combinationToLock.type === "password" ? "1" : "6");
+                }
+              });
+              const combination = this.createInput({
+                placeholder: getText("settings.devious_padlock_editor.combination_placeholder"),
+                x: 100,
+                y: 435,
+                width: 850,
+                padding: 2,
+                value: this.combinationToLock.value,
+                isDisabled: () => !this.canEdit(),
+                onInput: () => {
+                  if (this.combinationToLock.type === "PIN-Code" && combination.value.length > 0 && !/^\d+$/.test(combination.value)) {
+                    combination.value = combination.value.replace(/\D/g, "");
+                  }
+                  this.combinationToLock.value = combination.value;
+                  this.combinationToLock.wasChanged = true;
+                }
+              });
+              combination.setAttribute("maxlength", this.combinationToLock.type === "password" ? "25" : "6");
+              combination.setAttribute("minlength", this.combinationToLock.type === "password" ? "1" : "6");
+              this.createButton({
+                text: getText("common.reset"),
+                x: 100,
+                y: 540,
+                padding: 2,
+                isDisabled: () => !this.canEdit(),
+                onClick: () => {
+                  toastsManager.success({
+                    message: getText("toasts.combination_reset"),
+                    duration: 3500
+                  });
+                  this.combinationToLock.value = "";
+                  this.combinationToLock.wasChanged = true;
+                  combination.value = "";
+                }
+              });
+              this.createText({
+                text: getText("settings.devious_padlock_editor.unlock_time"),
+                x: 1050,
+                y: 220,
+                width: 850,
+                withBackground: true,
+                padding: 2
+              });
+              let unlockTimeValue = "";
+              if (this.padlockSettings.unlockTime) {
+                const utcUnlockTime = new Date(this.padlockSettings.unlockTime);
+                const localUnlockTime = new Date(utcUnlockTime.getTime() - utcUnlockTime.getTimezoneOffset() * 6e4);
+                unlockTimeValue = localUnlockTime.toISOString().slice(0, 16);
+              }
+              const unlockTime = this.createInput({
+                x: 1050,
+                y: 325,
+                width: 850,
+                padding: 2,
+                placeholder: getText("settings.devious_padlock_editor.time_placeholder"),
+                value: unlockTimeValue,
+                onChange: () => {
+                  this.padlockSettings.unlockTime = unlockTime.value ? new Date(unlockTime.value).toISOString() : "";
+                },
+                isDisabled: () => !this.canEdit()
+              });
+              unlockTime.setAttribute("type", "datetime-local");
+              this.createButton({
+                text: getText("common.reset"),
+                x: 1050,
+                y: 430,
+                padding: 2,
+                isDisabled: () => !this.canEdit(),
+                onClick: () => {
+                  toastsManager.success({
+                    message: getText("toasts.timer_reset"),
+                    duration: 3500
+                  });
+                  this.padlockSettings.unlockTime = "";
+                  unlockTime.value = "";
+                }
+              });
+              this.createText({
+                text: getText("settings.devious_padlock_editor.base_lock"),
+                x: 100,
+                y: 660,
+                width: 850,
+                withBackground: true,
+                padding: 2
+              });
+              this.createBackNextButton({
+                x: 100,
+                y: 780,
+                width: 850,
+                height: 80,
+                currentIndex: Object.values(BasePadlock).indexOf(this.padlockSettings.baseLock),
+                items: Object.values(BasePadlock).map((r) => [basePadlockNames[r](), r]),
+                onChange: (value) => {
+                  this.padlockSettings.baseLock = value;
+                  this.padlockSettings.minimumRole = basePadlockMinimumRole(value, this.padlockSettings.minimumRole);
+                  if (value !== "ExclusivePadlock" /* EXCLUSIVE */) this.padlockSettings.memberNumbers = [];
+                },
+                isDisabled: (value) => {
+                  if (this.mode === "edit-sync-config") return false;
+                  return !this.canEdit() || !canUseBasePadlock(Player, this.target, this.padlockSettings.owner, value);
+                }
+              });
+              this.createText({
+                text: getText("settings.devious_padlock_editor.additional_unlock_methods"),
+                x: 80,
+                y: 210,
+                width: 400,
+                height: 265,
+                anchor: "bottom-right",
+                withBackground: true,
+                padding: 2
+              });
+              this.createText({
+                text: getText("settings.devious_padlock_editor.base_lock_description"),
+                x: 510,
+                y: 75,
+                width: 510,
+                height: 350,
+                fontSize: 3,
+                anchor: "bottom-right",
+                withBackground: true,
+                padding: 2
+              });
+            }
+          },
+          {
+            name: getText("settings.devious_padlock_editor.tabs.key_holders"),
+            load: () => {
+              this.createText({
+                text: getText("settings.devious_padlock_editor.minimum_role"),
+                x: 100,
+                y: 200,
+                width: 800
+              }).style.textAlign = "center";
+              this.createBackNextButton({
+                x: 100,
+                y: 260,
+                width: 800,
+                height: 80,
+                currentIndex: Object.values(KeyHolderMinimumRole).slice(Object.values(KeyHolderMinimumRole).length / 2).indexOf(this.padlockSettings.minimumRole),
+                items: Object.values(KeyHolderMinimumRole).slice(Object.values(KeyHolderMinimumRole).length / 2).map((r) => [minimumRolesNames[r](), r]),
+                onChange: (value) => this.padlockSettings.minimumRole = value,
+                isDisabled: (value) => {
+                  if (this.mode === "edit-sync-config") return false;
+                  return !this.canEdit() || !canSetKeyHolderMinimumRole(Player, this.target, value) || !!this.padlockSettings.baseLock && basePadlockMinimumRole(this.padlockSettings.baseLock, value) !== value;
+                }
+              });
+              const memberNumbersContainer = this.createContainer({
+                x: 100,
+                y: 425,
+                width: 800,
+                height: 500
+              });
+              this.renderMemberNumbersEditor(memberNumbersContainer);
+              this.createText({
+                x: 1200,
+                y: 210,
+                width: 700,
+                height: 200,
+                text: getText("settings.devious_padlock_editor.minimum_role_description"),
+                withBackground: true,
+                padding: 2
+              });
+              this.createText({
+                x: 1e3,
+                y: 450,
+                width: 900,
+                height: 175,
+                text: getText("settings.devious_padlock_editor.member_numbers_description"),
+                withBackground: true,
+                padding: 2
+              });
+            },
+            unload: () => {
+              this.commitPendingMemberNumbers();
+              this.memberNumberInputElement = null;
+            },
+            run: () => {
+              this.drawPolylineArrow({
+                points: [
+                  { x: 1180, y: 350 },
+                  { x: 1100, y: 350 },
+                  { x: 1100, y: 280 },
+                  { x: 925, y: 280 }
+                ]
+              });
+              this.drawPolylineArrow({
+                points: [
+                  { x: 1450, y: 650 },
+                  { x: 1450, y: 800 },
+                  { x: 925, y: 800 }
+                ]
+              });
+            }
+          },
+          {
+            name: getText("settings.devious_padlock_editor.tabs.note"),
+            load: () => {
+              const note = this.createInput({
+                x: 200,
+                y: 200,
+                width: 1600,
+                height: 600,
+                textArea: true,
+                value: this.padlockSettings.note,
+                placeholder: getText("settings.devious_padlock_editor.note_placeholder"),
+                isDisabled: () => !this.canEdit(),
+                onChange: () => {
+                  this.padlockSettings.note = note.value;
+                }
+              });
+            }
+          },
+          {
+            name: getText("settings.devious_padlock_editor.tabs.advanced"),
+            load: () => {
+              this.createCheckbox({
+                text: getText("settings.devious_padlock_editor.prevent_cheat_commands"),
+                x: 100,
+                y: 200,
+                width: 800,
+                isChecked: this.padlockSettings.preventCheatCommands,
+                isDisabled: () => !this.canEdit(),
+                onChange: () => {
+                  this.padlockSettings.preventCheatCommands = !this.padlockSettings.preventCheatCommands;
+                }
+              });
+              this.createCheckbox({
+                text: "Prevent cheat mod buttons & bypasses",
+                x: 100,
+                y: 300,
+                width: 950,
+                isChecked: this.padlockSettings.preventCheatButtons,
+                isDisabled: () => !this.canEdit(),
+                onChange: () => {
+                  this.padlockSettings.preventCheatButtons = !this.padlockSettings.preventCheatButtons;
+                }
+              });
+              this.createText({
+                text: "Extra protection on top of automatic lock reapplying (reapply always stays enabled). Blocks unauthorized release, unlock, item-swap, outfit-override, and force-leave bypasses from external mods while keeping official safewords and keyholders working normally.",
+                x: 100,
+                y: 400,
+                width: 950,
+                withBackground: true,
+                padding: 2
+              });
+            }
+          },
+          this.mode === "inspect-padlock" && {
+            name: getText("settings.devious_padlock_editor.tabs.syncing"),
+            run: async () => {
+              DrawCharacter(this.syncTabCanvasCharacter, 1550, 125, 0.85, true);
+              for (const group of AssetGroup) {
+                if (!Array.isArray(group.Zone)) continue;
+                const groupItem = InventoryGet(this.target, group.Name);
+                if (!groupItem) continue;
+                if (!group.IsItem()) continue;
+                if (!isDeviousLock(groupItem, this.target)) continue;
+                let borderColor;
+                let fillColor;
+                if (hasKeyToPadlock(group.Name, Player, this.target) && (this.syncingSelectedProfile.padlockSettings.baseLock === void 0 || canUseBasePadlock(Player, this.target, this.padlockSettings.owner, this.syncingSelectedProfile.padlockSettings.baseLock)) && (this.syncingSelectedProfile.padlockSettings.minimumRole === void 0 || canSetKeyHolderMinimumRole(Player, this.target, this.syncingSelectedProfile.padlockSettings.minimumRole))) {
+                  if (this.zoneNamesToSync.includes(group.Name)) {
+                    borderColor = "#00C9D5" /* TO_SYNC */;
+                    fillColor = "#a2faff3f" /* TO_SYNC */;
+                  } else {
+                    borderColor = "#00FF7F" /* CAN_BE_SYNCED */;
+                    fillColor = "#99ffcc50" /* CAN_BE_SYNCED */;
+                  }
+                } else {
+                  borderColor = "#ff0000ff" /* LIMITED */;
+                  fillColor = "#ff00002a" /* LIMITED */;
+                }
+                if (isItemGroupSyncedWithConfig(this.target, group.Name, this.syncingSelectedProfile.padlockSettings)) {
+                  borderColor = "#0066ffff" /* SYNCED */;
+                  fillColor = "#0066ff2a" /* SYNCED */;
+                }
+                DrawAssetGroupZone(this.syncTabCanvasCharacter, group.Zone, 0.85, 1550, 125, this.syncTabCanvasCharacter.HeightRatio, borderColor, group.Name === this.itemGroupName ? 3 + Math.sin(Date.now() / 200) * 0.85 : 2.5, fillColor);
+              }
+            },
+            load: () => {
+              this.syncingClickListener = this.syncingClick.bind(this);
+              window.addEventListener("click", this.syncingClickListener);
+              this.saveButtonElement.style.display = "none";
+              this.syncingSelectedProfileName = getText("settings.devious_padlock_editor.current_config");
+              const { item, owner, lockTag, ...rest } = this.padlockSettings;
+              this.syncingSelectedProfile ??= {
+                padlockSettings: cloneDeep_default(rest)
+              };
+              this.syncingSelectedProfile.padlockSettings = cloneDeep_default(rest);
+              this.syncingSelectedProfile.settings = void 0;
+              this.createContainer({
+                x: 1250,
+                y: 220,
+                width: 30,
+                height: 30,
+                modules: {
+                  base: [
+                    new StyleModule({
+                      background: "#00FF7F" /* CAN_BE_SYNCED */,
+                      border: "1px solid black"
+                    })
+                  ]
+                }
+              });
+              this.createText({
+                text: getText("settings.devious_padlock_editor.zones_you_can_sync"),
+                x: 1300,
+                y: 220,
+                fontSize: 2.5,
+                width: 280,
+                height: 60
+              });
+              this.createContainer({
+                x: 1250,
+                y: 300,
+                width: 30,
+                height: 30,
+                modules: {
+                  base: [
+                    new StyleModule({
+                      background: "#ff0000ff" /* LIMITED */,
+                      border: "1px solid black"
+                    })
+                  ]
+                }
+              });
+              this.createText({
+                text: getText("settings.devious_padlock_editor.zones_you_cant_sync"),
+                x: 1300,
+                y: 300,
+                fontSize: 2.5,
+                width: 280,
+                height: 90
+              });
+              this.createContainer({
+                x: 1250,
+                y: 400,
+                width: 30,
+                height: 30,
+                modules: {
+                  base: [
+                    new StyleModule({
+                      background: "#00C9D5" /* TO_SYNC */,
+                      border: "1px solid black"
+                    })
+                  ]
+                }
+              });
+              this.createText({
+                text: getText("settings.devious_padlock_editor.zones_to_sync"),
+                x: 1300,
+                y: 400,
+                fontSize: 2.5,
+                width: 280,
+                height: 60
+              });
+              this.createContainer({
+                x: 1250,
+                y: 480,
+                width: 30,
+                height: 30,
+                modules: {
+                  base: [
+                    new StyleModule({
+                      background: "#0066ffff" /* SYNCED */,
+                      border: "1px solid black"
+                    })
+                  ]
+                }
+              });
+              this.createText({
+                text: getText("settings.devious_padlock_editor.zones_already_synced"),
+                x: 1300,
+                y: 480,
+                fontSize: 2.5,
+                width: 280,
+                height: 60
+              });
+              this.createText({
+                text: getText("settings.devious_padlock_editor.profile_heading"),
+                x: 200,
+                y: 220,
+                width: 600,
+                withBackground: true,
+                padding: 2
+              });
+              this.createSelect({
+                x: 200,
+                y: 325,
+                width: 600,
+                options: [
+                  {
+                    name: getText("settings.devious_padlock_editor.current_config"),
+                    text: getText("settings.devious_padlock_editor.current_config_description")
+                  },
+                  ...modStorage.deviousPadlock.profiles?.map((c) => ({
+                    name: c.name,
+                    text: c.name
+                  })) ?? []
+                ],
+                onChange: async (configName) => {
+                  if (configName === getText("settings.devious_padlock_editor.current_config") || configName === "Current Config") {
+                    const { item: _item, owner: _owner, lockTag: _lockTag, ...currentRest } = this.padlockSettings;
+                    this.syncingSelectedProfile.padlockSettings = cloneDeep_default(currentRest);
+                    this.syncingSelectedProfile.settings = void 0;
+                    this.syncingSelectedProfileName = configName;
+                    return;
+                  }
+                  const profile = modStorage.deviousPadlock.profiles?.find((c) => c.name === configName);
+                  if (!profile) return;
+                  const { name, combination, ...profileRest } = profile;
+                  const settings = cloneDeep_default(profileRest);
+                  if (combination && combination.value.trim() !== "") {
+                    settings.combination = {
+                      type: combination.type,
+                      hash: await hashCombination(combination.value)
+                    };
+                  }
+                  this.syncingSelectedProfile.padlockSettings = settings;
+                  this.syncingSelectedProfile.settings = profile;
+                  this.syncingSelectedProfileName = configName;
+                },
+                currentOption: this.syncingSelectedProfileName
+              });
+              this.createButton({
+                text: getText("settings.devious_padlock_editor.sync_padlocks"),
+                x: 200,
+                y: 815,
+                padding: 2,
+                onClick: async () => {
+                  if (this.zoneNamesToSync.length === 0) return;
+                  const { combination, ...restSync } = this.syncingSelectedProfile.padlockSettings;
+                  const config = {
+                    baseLock: restSync.baseLock,
+                    minimumRole: restSync.minimumRole,
+                    memberNumbers: restSync.memberNumbers,
+                    note: restSync.note,
+                    preventCheatCommands: restSync.preventCheatCommands,
+                    preventCheatButtons: restSync.preventCheatButtons,
+                    unlockTime: restSync.unlockTime
+                  };
+                  if (this.syncingSelectedProfile.settings?.combination) {
+                    config.combinationToLock = {
+                      type: this.syncingSelectedProfile.settings.combination.type,
+                      value: this.syncingSelectedProfile.settings.combination.value
+                    };
+                  } else if (!this.syncingSelectedProfile.settings && this.combinationToLock.wasChanged) {
+                    config.combinationToLock = {
+                      type: this.combinationToLock.type,
+                      value: this.combinationToLock.value
+                    };
+                  }
+                  if (this.target.IsPlayer()) {
+                    const localConfig = cloneDeep_default(this.syncingSelectedProfile.padlockSettings);
+                    if (!this.syncingSelectedProfile.settings && this.combinationToLock.wasChanged) {
+                      if (this.combinationToLock.value.trim() === "") {
+                        delete localConfig.combination;
+                      } else {
+                        localConfig.combination = {
+                          type: this.combinationToLock.type,
+                          hash: await hashCombination(this.combinationToLock.value)
+                        };
+                      }
+                    }
+                    syncPadlockConfigurationWithItemGroups(this.zoneNamesToSync, localConfig);
+                  } else {
+                    messagesManager.sendPacket("syncPadlockConfigurations", {
+                      groupNames: this.zoneNamesToSync,
+                      settings: config,
+                      targetMemberNumber: this.target.MemberNumber
+                    }, this.target.MemberNumber);
+                  }
+                  this.exit();
+                  toastsManager.success({
+                    message: getText("toasts.profile_applied"),
+                    duration: 3e3
+                  });
+                }
+              });
+              this.createText({
+                text: getText("settings.devious_padlock_editor.sync_description"),
+                x: 200,
+                y: 450,
+                width: 800,
+                withBorder: true,
+                padding: 2
+              });
+            },
+            unload: () => {
+              if (this.syncingClickListener) window.removeEventListener("click", this.syncingClickListener);
+              this.saveButtonElement.style.display = "";
+            }
+          }
+        ].filter((t) => !!t),
+        currentTabName: getText("settings.devious_padlock_editor.tabs.general")
       });
-      this.syncBodyContainer = this.createContainer({
-        x: 65,
-        y: 170,
-        width: 1380,
-        height: 785
-      });
-      this.syncBodyContainer.style.display = "none";
-      this.renderHeader();
-      this.renderActiveTab();
-    }
-    run() {
-      super.run();
-      if (this.activeTab === "syncing" && this.mode === "inspect-padlock") {
-        this.drawSyncingCanvas();
-      }
     }
     onExit() {
-      this.cleanupTabListeners();
       if (this.mode === "inspect-padlock") {
         if (ChatRoomData !== null) CommonSetScreen("Online", "ChatRoom");
         else CommonSetScreen("Room", "MainHall");
@@ -13528,237 +12684,6 @@ One of mods you are using is using an old version of SDK. It will work for now b
   }
 
   // src/subscreens/mainSubscreen.ts
-  var MAIN_MENU_STYLE_ID = "dogs-modern-main-styles";
-  function ensureModernMainStyles() {
-    if (document.getElementById(MAIN_MENU_STYLE_ID)) return;
-    const style = document.createElement("style");
-    style.id = MAIN_MENU_STYLE_ID;
-    style.textContent = `
-        .dogs-main-shell {
-            box-sizing: border-box;
-            width: 100%;
-            height: 100%;
-            font-family: inherit;
-            color: #18181b;
-            user-select: none;
-            -webkit-tap-highlight-color: transparent;
-            display: grid;
-            grid-template-columns: 1.2fr 0.8fr;
-            gap: 18px;
-            align-items: start;
-        }
-        .dogs-main-shell *, .dogs-main-shell *::before, .dogs-main-shell *::after {
-            box-sizing: border-box;
-        }
-        .dogs-main-col {
-            display: flex;
-            flex-direction: column;
-            gap: 14px;
-            min-width: 0;
-        }
-        .dogs-main-card {
-            background: rgba(255, 255, 255, 0.95);
-            border: 1.5px solid #d4d4d8;
-            border-radius: 16px;
-            padding: 18px 20px;
-            box-shadow: 0 8px 22px rgba(15, 23, 42, 0.07);
-            display: flex;
-            flex-direction: column;
-            gap: 12px;
-        }
-        .dogs-main-section-title {
-            font-size: clamp(13px, 1.05vw, 17px);
-            font-weight: 800;
-            color: #111827;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 8px;
-        }
-        .dogs-main-nav-btn {
-            appearance: none;
-            width: 100%;
-            display: flex;
-            align-items: center;
-            gap: 16px;
-            padding: 14px 18px;
-            min-height: 78px;
-            border-radius: 13px;
-            border: 1.5px solid #d4d4d8;
-            background: #ffffff;
-            color: #111827;
-            cursor: pointer;
-            text-align: left;
-            font-family: inherit;
-            transition: border-color 0.15s ease, background 0.15s ease, transform 0.1s ease, box-shadow 0.15s ease;
-        }
-        .dogs-main-nav-btn:hover {
-            border-color: #18181b;
-            background: #fafafa;
-            box-shadow: 0 6px 16px rgba(15, 23, 42, 0.08);
-            transform: translateY(-1px);
-        }
-        .dogs-main-nav-btn:active {
-            transform: translateY(0);
-        }
-        .dogs-main-nav-icon {
-            width: 48px;
-            height: 48px;
-            border-radius: 11px;
-            background: #f4f4f5;
-            border: 1px solid #e4e4e7;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            flex: 0 0 auto;
-            overflow: hidden;
-            padding: 6px;
-        }
-        .dogs-main-nav-icon img, .dogs-main-nav-icon svg {
-            width: 100%;
-            height: 100%;
-            object-fit: contain;
-        }
-        .dogs-main-nav-text {
-            flex: 1 1 auto;
-            min-width: 0;
-            display: flex;
-            flex-direction: column;
-            gap: 3px;
-        }
-        .dogs-main-nav-title {
-            font-size: clamp(14px, 1.18vw, 19px);
-            font-weight: 800;
-            color: #111827;
-        }
-        .dogs-main-nav-sub {
-            font-size: clamp(11px, 0.86vw, 14px);
-            color: #52525b;
-        }
-        .dogs-main-nav-arrow {
-            font-size: 20px;
-            font-weight: 700;
-            color: #71717a;
-            flex: 0 0 auto;
-        }
-        .dogs-main-version-badge {
-            display: inline-flex;
-            align-items: center;
-            gap: 8px;
-            padding: 8px 14px;
-            border-radius: 10px;
-            background: #fef9e7;
-            border: 1.5px solid #e6c675;
-            color: #926614;
-            font-weight: 800;
-            font-size: clamp(12px, 0.96vw, 16px);
-        }
-        .dogs-main-switch-row {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 12px;
-            padding: 12px 14px;
-            border-radius: 12px;
-            border: 1.5px solid #e4e4e7;
-            background: #fafafa;
-            cursor: pointer;
-            transition: border-color 0.15s ease, background 0.15s ease;
-        }
-        .dogs-main-switch-row:hover {
-            border-color: #a1a1aa;
-            background: #f4f4f5;
-        }
-        .dogs-main-switch-track {
-            flex: 0 0 auto;
-            width: 48px;
-            height: 28px;
-            border-radius: 999px;
-            background: #cbd5e1;
-            position: relative;
-            transition: background 0.18s ease;
-        }
-        .dogs-main-switch-track.is-on {
-            background: #18181b;
-        }
-        .dogs-main-switch-thumb {
-            position: absolute;
-            top: 3px;
-            left: 3px;
-            width: 22px;
-            height: 22px;
-            border-radius: 50%;
-            background: #ffffff;
-            box-shadow: 0 2px 5px rgba(0, 0, 0, 0.25);
-            transition: transform 0.18s ease;
-        }
-        .dogs-main-switch-track.is-on .dogs-main-switch-thumb {
-            transform: translateX(20px);
-        }
-        .dogs-main-tool-grid {
-            display: grid;
-            grid-template-columns: repeat(3, minmax(0, 1fr));
-            gap: 8px;
-        }
-        .dogs-main-tool-btn {
-            appearance: none;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            gap: 6px;
-            padding: 12px 8px;
-            min-height: 76px;
-            border-radius: 11px;
-            border: 1.5px solid #d4d4d8;
-            background: #ffffff;
-            color: #18181b;
-            font-size: clamp(11px, 0.84vw, 13.5px);
-            font-weight: 700;
-            font-family: inherit;
-            cursor: pointer;
-            text-decoration: none;
-            transition: background 0.15s ease, border-color 0.15s ease;
-        }
-        .dogs-main-tool-btn:hover {
-            background: #f4f4f5;
-            border-color: #18181b;
-        }
-        .dogs-main-tool-btn--primary {
-            background: #18181b;
-            color: #ffffff;
-            border-color: #18181b;
-        }
-        .dogs-main-tool-btn--primary:hover {
-            background: #27272a;
-            border-color: #27272a;
-        }
-        .dogs-main-danger-btn {
-            appearance: none;
-            width: 100%;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            gap: 10px;
-            padding: 12px 16px;
-            min-height: 48px;
-            border-radius: 11px;
-            border: 1.5px solid #fecaca;
-            background: #fef2f2;
-            color: #b91c1c;
-            font-size: clamp(12px, 0.92vw, 15px);
-            font-weight: 800;
-            font-family: inherit;
-            cursor: pointer;
-            transition: background 0.15s ease, border-color 0.15s ease;
-        }
-        .dogs-main-danger-btn:hover {
-            background: #fee2e2;
-            border-color: #dc2626;
-        }
-    `;
-    document.head.appendChild(style);
-  }
   var MainSubscreen2 = class extends BaseSubscreen {
     activeModalOverlay = null;
     get name() {
@@ -13786,7 +12711,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
       modal.style.width = "100%";
       modal.style.maxWidth = "560px";
       modal.style.background = "#ffffff";
-      modal.style.borderRadius = "14px";
+      modal.style.borderRadius = "12px";
       modal.style.boxShadow = "0 20px 45px rgba(0, 0, 0, 0.4)";
       modal.style.border = options.isRedWarning ? "3px solid #dc2626" : "3px solid #991b1b";
       modal.style.overflow = "hidden";
@@ -13832,7 +12757,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
       cancelBtn.type = "button";
       cancelBtn.textContent = options.cancelText ?? "Cancel";
       cancelBtn.style.padding = "10px 18px";
-      cancelBtn.style.borderRadius = "9px";
+      cancelBtn.style.borderRadius = "8px";
       cancelBtn.style.border = "1px solid #d1d5db";
       cancelBtn.style.background = "#ffffff";
       cancelBtn.style.color = "#111827";
@@ -13848,7 +12773,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
       confirmBtn.type = "button";
       confirmBtn.textContent = options.confirmText;
       confirmBtn.style.padding = "10px 18px";
-      confirmBtn.style.borderRadius = "9px";
+      confirmBtn.style.borderRadius = "8px";
       confirmBtn.style.border = "none";
       confirmBtn.style.background = "#dc2626";
       confirmBtn.style.color = "#ffffff";
@@ -13916,205 +12841,133 @@ One of mods you are using is using an old version of SDK. It will work for now b
       });
     }
     onLoad() {
-      ensureModernMainStyles();
-      const container = this.createContainer({
-        x: 80,
-        y: 175,
-        width: 1840,
-        height: 765
-      });
-      const shell = document.createElement("div");
-      shell.className = "dogs-main-shell";
-      const leftCol = document.createElement("div");
-      leftCol.className = "dogs-main-col";
-      const navCard = document.createElement("div");
-      navCard.className = "dogs-main-card";
-      const navTitle = document.createElement("div");
-      navTitle.className = "dogs-main-section-title";
-      navTitle.textContent = "Modules";
-      navCard.appendChild(navTitle);
-      const subscreens = [
-        {
-          screen: new DeviousPadlockSubscreen(),
-          subtitle: "Configure Devious Padlock availability and permissions"
-        },
-        {
-          screen: new ProfilesSubscreen(),
-          subtitle: "Create and manage reusable padlock configuration profiles"
-        },
-        {
-          screen: new RemoteControlSubscreen(),
-          subtitle: "Manage remote appearance control permissions and notifications"
-        }
-      ];
-      for (const entry of subscreens) {
-        const s = entry.screen;
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "dogs-main-nav-btn";
-        const iconWrap = document.createElement("div");
-        iconWrap.className = "dogs-main-nav-icon";
-        const rawIcon = s.buttonIcon;
-        if (typeof rawIcon === "string") {
-          const img = document.createElement("img");
-          img.src = rawIcon;
-          img.alt = "";
-          iconWrap.appendChild(img);
-        } else if (rawIcon instanceof Element) {
-          iconWrap.appendChild(rawIcon.cloneNode(true));
-        }
-        btn.appendChild(iconWrap);
-        const textWrap = document.createElement("div");
-        textWrap.className = "dogs-main-nav-text";
-        const titleEl = document.createElement("div");
-        titleEl.className = "dogs-main-nav-title";
-        titleEl.textContent = s.buttonText;
-        const subEl = document.createElement("div");
-        subEl.className = "dogs-main-nav-sub";
-        subEl.textContent = entry.subtitle;
-        textWrap.appendChild(titleEl);
-        textWrap.appendChild(subEl);
-        btn.appendChild(textWrap);
-        const arrow = document.createElement("span");
-        arrow.className = "dogs-main-nav-arrow";
-        arrow.textContent = "\u203A";
-        btn.appendChild(arrow);
-        btn.addEventListener("click", (e) => {
-          e.preventDefault();
-          e.stopPropagation();
+      [
+        new DeviousPadlockSubscreen(),
+        new ProfilesSubscreen(),
+        new RemoteControlSubscreen()
+      ].forEach((s, i) => {
+        const btn = this.createButton({
+          text: s.buttonText,
+          x: 220,
+          y: 240 + i * 110,
+          width: 700,
+          padding: 2,
+          height: 90,
+          icon: s.buttonIcon,
+          modules: {
+            text: [
+              new StyleModule({
+                maxWidth: "75%"
+              })
+            ]
+          }
+        });
+        btn.style.fontWeight = "bold";
+        btn.addEventListener("click", () => {
           this.setSubscreen(s);
         });
-        navCard.appendChild(btn);
-      }
-      leftCol.appendChild(navCard);
-      const rightCol = document.createElement("div");
-      rightCol.className = "dogs-main-col";
-      const prefCard = document.createElement("div");
-      prefCard.className = "dogs-main-card";
-      const prefHeader = document.createElement("div");
-      prefHeader.className = "dogs-main-section-title";
-      prefHeader.textContent = "Display & Status";
-      const versionBadge = document.createElement("div");
-      versionBadge.className = "dogs-main-version-badge";
-      const gitIcon = createElement(GitPullRequest);
-      gitIcon.setAttribute("width", "16");
-      gitIcon.setAttribute("height", "16");
-      versionBadge.appendChild(gitIcon);
-      const versionText = document.createElement("span");
-      versionText.textContent = `${getText("common.version")}: ${MOD_DATA.version}`;
-      versionBadge.appendChild(versionText);
-      prefHeader.appendChild(versionBadge);
-      prefCard.appendChild(prefHeader);
-      const renderIndicatorSwitch = () => {
-        const isChecked = modStorage.misc?.showRoomIndicator ?? true;
-        switchTrack.className = `dogs-main-switch-track${isChecked ? " is-on" : ""}`;
-      };
-      const switchRow = document.createElement("div");
-      switchRow.className = "dogs-main-switch-row";
-      const switchText = document.createElement("div");
-      switchText.style.display = "flex";
-      switchText.style.flexDirection = "column";
-      switchText.style.gap = "3px";
-      const switchTitle = document.createElement("div");
-      switchTitle.style.fontWeight = "700";
-      switchTitle.style.fontSize = "clamp(12px, 0.96vw, 15.5px)";
-      switchTitle.textContent = "Show DOGS icon in chat rooms";
-      const switchDesc = document.createElement("div");
-      switchDesc.style.fontSize = "clamp(11px, 0.84vw, 13.5px)";
-      switchDesc.style.color = "#52525b";
-      switchDesc.textContent = "Displays a subtle golden badge (or red for outdated versions) with a version tooltip on hover or tap.";
-      switchText.appendChild(switchTitle);
-      switchText.appendChild(switchDesc);
-      const switchTrack = document.createElement("div");
-      const switchThumb = document.createElement("div");
-      switchThumb.className = "dogs-main-switch-thumb";
-      switchTrack.appendChild(switchThumb);
-      renderIndicatorSwitch();
-      switchRow.appendChild(switchText);
-      switchRow.appendChild(switchTrack);
-      switchRow.addEventListener("click", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        modStorage.misc ??= {};
-        modStorage.misc.showRoomIndicator = !(modStorage.misc.showRoomIndicator ?? true);
-        renderIndicatorSwitch();
       });
-      prefCard.appendChild(switchRow);
-      rightCol.appendChild(prefCard);
-      const toolsCard = document.createElement("div");
-      toolsCard.className = "dogs-main-card";
-      const toolsTitle = document.createElement("div");
-      toolsTitle.className = "dogs-main-section-title";
-      toolsTitle.textContent = "Links & Maintenance";
-      toolsCard.appendChild(toolsTitle);
-      const toolGrid = document.createElement("div");
-      toolGrid.className = "dogs-main-tool-grid";
-      const changelogBtn = document.createElement("button");
-      changelogBtn.type = "button";
-      changelogBtn.className = "dogs-main-tool-btn dogs-main-tool-btn--primary";
-      const clIcon = createElement(SquarePen);
-      clIcon.setAttribute("width", "20");
-      clIcon.setAttribute("height", "20");
-      changelogBtn.appendChild(clIcon);
-      const clLabel = document.createElement("span");
-      clLabel.textContent = "Changelog";
-      changelogBtn.appendChild(clLabel);
-      changelogBtn.addEventListener("click", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        showChangelogModal();
+      this.createCheckbox({
+        text: "Show golden DOGS icon above players in chat rooms",
+        x: 220,
+        y: 595,
+        width: 760,
+        isChecked: modStorage.misc?.showRoomIndicator ?? true,
+        onChange() {
+          modStorage.misc ??= {};
+          modStorage.misc.showRoomIndicator = !(modStorage.misc.showRoomIndicator ?? true);
+        }
       });
-      toolGrid.appendChild(changelogBtn);
-      const sourceLink = document.createElement("a");
-      sourceLink.className = "dogs-main-tool-btn";
-      sourceLink.href = GITHUB_REPO_URL;
-      sourceLink.target = "_blank";
-      sourceLink.rel = "noopener noreferrer";
-      const codeIcon = createElement(CodeXml);
-      codeIcon.setAttribute("width", "20");
-      codeIcon.setAttribute("height", "20");
-      sourceLink.appendChild(codeIcon);
-      const codeLabel = document.createElement("span");
-      codeLabel.textContent = "GitHub";
-      sourceLink.appendChild(codeLabel);
-      toolGrid.appendChild(sourceLink);
-      const issuesLink = document.createElement("a");
-      issuesLink.className = "dogs-main-tool-btn";
-      issuesLink.href = GITHUB_REPO_URL + "/issues";
-      issuesLink.target = "_blank";
-      issuesLink.rel = "noopener noreferrer";
-      const bugIcon = createElement(Bug);
-      bugIcon.setAttribute("width", "20");
-      bugIcon.setAttribute("height", "20");
-      issuesLink.appendChild(bugIcon);
-      const bugLabel = document.createElement("span");
-      bugLabel.textContent = "Report Bug";
-      issuesLink.appendChild(bugLabel);
-      toolGrid.appendChild(issuesLink);
-      toolsCard.appendChild(toolGrid);
-      const legacyBtn = document.createElement("button");
-      legacyBtn.type = "button";
-      legacyBtn.className = "dogs-main-danger-btn";
-      const unlockImg = document.createElement("img");
-      unlockImg.src = "Icons/Unlock.png";
-      unlockImg.alt = "";
-      unlockImg.style.width = "22px";
-      unlockImg.style.height = "22px";
-      unlockImg.style.objectFit = "contain";
-      legacyBtn.appendChild(unlockImg);
-      const legacyLabel = document.createElement("span");
-      legacyLabel.textContent = "Remove Legacy Devious Padlocks";
-      legacyBtn.appendChild(legacyLabel);
-      legacyBtn.addEventListener("click", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        this.startLegacyPadlockCleanupFlow();
+      this.createCard({
+        name: getText("common.version"),
+        value: MOD_DATA.version,
+        anchor: "bottom-right",
+        icon: createElement(GitPullRequest),
+        x: 80,
+        y: 65,
+        width: 220,
+        modules: {
+          value: [
+            new TypeModule({ duration: 850 })
+          ]
+        }
       });
-      toolsCard.appendChild(legacyBtn);
-      rightCol.appendChild(toolsCard);
-      shell.appendChild(leftCol);
-      shell.appendChild(rightCol);
-      container.appendChild(shell);
+      this.createButton({
+        x: 80,
+        y: 200,
+        width: 90,
+        height: 90,
+        anchor: "bottom-right",
+        icon: createElement(Bug),
+        tooltip: {
+          text: getText("tooltips.report_bug_or_suggest_feature"),
+          position: "left"
+        },
+        href: GITHUB_REPO_URL + "/issues",
+        modules: {
+          base: [
+            new StyleModule({
+              zIndex: "10"
+            })
+          ]
+        }
+      });
+      this.createButton({
+        x: 80,
+        y: 300,
+        width: 90,
+        height: 90,
+        anchor: "bottom-right",
+        icon: createElement(CodeXml),
+        tooltip: {
+          text: getText("tooltips.view_source_code_on_github"),
+          position: "left"
+        },
+        href: GITHUB_REPO_URL,
+        modules: {
+          base: [
+            new StyleModule({
+              zIndex: "10"
+            })
+          ]
+        }
+      });
+      this.createButton({
+        x: 80,
+        y: 400,
+        width: 90,
+        height: 90,
+        anchor: "bottom-right",
+        icon: createElement(SquarePen),
+        variant: "filled",
+        tooltip: {
+          text: getText("tooltips.view_changelog"),
+          position: "left"
+        },
+        onClick: showChangelogModal
+      });
+      this.createButton({
+        x: 80,
+        y: 500,
+        width: 90,
+        height: 90,
+        anchor: "bottom-right",
+        icon: "Icons/Unlock.png",
+        tooltip: {
+          text: "Remove Legacy Devious Padlocks",
+          position: "left"
+        },
+        onClick: () => {
+          this.startLegacyPadlockCleanupFlow();
+        },
+        modules: {
+          base: [
+            new StyleModule({
+              zIndex: "10"
+            })
+          ]
+        }
+      });
     }
     exit() {
       this.closeCleanupModal();
@@ -14249,16 +13102,9 @@ One of mods you are using is using an old version of SDK. It will work for now b
   };
 
   // src/index.ts
-  var MOD_VERSION = "Experimental 1.03-beta";
+  var MOD_VERSION = "Experimental 1.02";
   var MY_GITHUB_REPO_URL = "https://github.com/AdyaAagni/Devious-Obligate-Great-Stuff";
   var CHANGELOG_ENTRIES = [
-    {
-      title: "Experimental 1.03-beta",
-      items: [
-        "Redesigned the Devious Padlock editor and DOGS main menu with a modern, responsive Bondage-Club-inspired card UI.",
-        "Added tablet-friendly quick timer presets (+15m, +1h, +6h, +24h), visual Base Lock & Minimum Role selectors, and modern toggle switches."
-      ]
-    },
     {
       title: "Experimental 1.02",
       items: [
