@@ -34,8 +34,6 @@ export class DeviousPadlockSubscreen extends BaseSubscreen {
     }
 
     public onLoad(): void {
-        const immersiveLocked = isImmersiveLockActive();
-
         // Main Enable Devious Padlocks toggle (locked ON when Immersive Mode is active while wearing a lock)
         this.createCheckbox({
             text: "Enable Devious Padlocks",
@@ -68,23 +66,11 @@ export class DeviousPadlockSubscreen extends BaseSubscreen {
             }
         });
 
-        this.createText({
-            text: immersiveLocked
-                ? "Immersive mode is currently active: you cannot disable Devious Padlocks or turn off Immersive mode until all active Devious Padlocks are unlocked (or released via Bondage Club's official safeword)."
-                : "Optional: When enabled, the 'Enable Devious Padlocks' toggle and this setting are locked while you are wearing at least one active Devious Padlock. Both automatically unlock once all Devious Padlocks are removed.",
-            x: 150,
-            y: 410,
-            width: 1150,
-            withBackground: true,
-            color: immersiveLocked ? "red" : undefined,
-            padding: 2
-        });
-
         // Minimum role required for other players to put a Devious Padlock on you
         this.createText({
             text: "Minimum role to put Devious Padlocks on you:",
             x: 150,
-            y: 620,
+            y: 440,
             width: 900
         });
 
@@ -93,7 +79,7 @@ export class DeviousPadlockSubscreen extends BaseSubscreen {
 
         this.createBackNextButton({
             x: 150,
-            y: 690,
+            y: 510,
             width: 800,
             height: 80,
             currentIndex: currentRoleIndex,
