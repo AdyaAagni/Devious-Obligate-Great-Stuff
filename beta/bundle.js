@@ -9833,6 +9833,8 @@ One of mods you are using is using an old version of SDK. It will work for now b
     "/unleashme",
     "/strip",
     "/naked",
+    "/undress",
+    "/appearance",
     "/clear",
     "/clearlocks",
     "/clearitems",
@@ -9961,6 +9963,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
   var lastTrustedUserClickTime = 0;
   var lastCheatBypassNoticeTime = 0;
   var hasInstalledTrustedClickTracker = false;
+  var hasInstalledCheatCommandKeyGuard = false;
   var activeCheatCommandUntil = 0;
   var activeCheatCommandTargetNumber = null;
   var pendingRemoteDeviousPadlocks = /* @__PURE__ */ new Map();
@@ -9984,6 +9987,18 @@ One of mods you are using is using an old version of SDK. It will work for now b
     "/joinroom",
     "/goto",
     "/room"
+  ]);
+  var SELECTIVE_REMOTE_REMOVAL_COMMANDS = /* @__PURE__ */ new Set([
+    "/release",
+    "/totalrelease",
+    "/unlock",
+    "/untie",
+    "/free",
+    "/unrestrain",
+    "/unbind",
+    "/releaseall",
+    "/unlockall",
+    "/removelocks"
   ]);
   function runDogsInternalAction(fn) {
     dogsInternalActionDepth++;
@@ -10274,7 +10289,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
       const group = item?.Asset?.Group;
       const groupName = group?.Name;
       if (!groupName || !group.IsItem()) continue;
-      const isRestraintOrLocked = Boolean(item.Property?.LockedBy) || Boolean(item.Asset?.IsRestraint) || groupName.startsWith("Item");
+      const isRestraintOrLocked = Boolean(item.Property?.LockedBy) || Boolean(item.Asset?.IsRestraint);
       if (!isRestraintOrLocked) continue;
       if (!isGroupProtectedFromCheatCommands(groupName, target) && !isGroupProtectedFromCheatButtons(groupName, target)) {
         return true;
@@ -10544,7 +10559,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
     if (!hasPreventCheatCommandsActive(target, Player)) {
       return false;
     }
-    if (hasUnprotectedWornRestraintsOrLocks(target)) {
+    if (!target.IsPlayer() && SELECTIVE_REMOTE_REMOVAL_COMMANDS.has(commandWord) && hasUnprotectedWornRestraintsOrLocks(target)) {
       refreshProtectedItemsCache(target);
       activeCheatCommandUntil = Date.now() + 2500;
       activeCheatCommandTargetNumber = typeof target.MemberNumber === "number" ? target.MemberNumber : null;
@@ -10597,6 +10612,20 @@ One of mods you are using is using an old version of SDK. It will work for now b
     window.addEventListener("pointerdown", markTrustedInteraction, true);
     window.addEventListener("mousedown", markTrustedInteraction, true);
     window.addEventListener("click", markTrustedInteraction, true);
+  }
+  function installCheatCommandKeyGuard() {
+    if (hasInstalledCheatCommandKeyGuard) return;
+    hasInstalledCheatCommandKeyGuard = true;
+    window.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" || event.shiftKey) return;
+      const activeEl = document.activeElement;
+      if (!activeEl || activeEl.id !== "InputChat") return;
+      if (checkAndBlockCheatCommand(activeEl.value)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        activeEl.value = "";
+      }
+    }, true);
   }
   function scheduleAppearancePush(delayMs = 800) {
     if (appearancePushTimer !== null) {
@@ -11919,6 +11948,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
       return next(args);
     });
     installTrustedClickTracker();
+    installCheatCommandKeyGuard();
     ["ChatRoomSafewordRevert", "ChatRoomSafewordRelease"].forEach((fnName) => {
       safeHookOptional(fnName, HookPriority.ADD_BEHAVIOR, (args, next) => {
         safewordActiveDepth++;
@@ -12043,6 +12073,17 @@ One of mods you are using is using an old version of SDK. It will work for now b
       if (ServerPlayerIsInChatRoom() && isExternalBypassContext() && (hasPreventCheatButtonsActive(Player) || hasPreventCheatCommandsActive(Player)) && typeof chatRoomCanLeaveFn === "function" && !chatRoomCanLeaveFn()) {
         notifyCheatBypassAttempt("force-leave", Player);
         return;
+      }
+      return next(args);
+    });
+    safeHookOptional("CharacterAppearanceLoadCharacter", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
+      const target = args[0];
+      if (target && ServerPlayerIsInChatRoom() && !remoteControlIsInteracting && isExternalBypassContext() && (hasPreventCheatButtonsActive(Player) || hasPreventCheatCommandsActive(Player))) {
+        const canChangeOwn = typeof Player.CanChangeOwnClothes === "function" ? Player.CanChangeOwnClothes() : Player.CanInteract();
+        if (target.IsPlayer() && (!Player.CanInteract() || !canChangeOwn) || !target.IsPlayer() && !Player.CanInteract()) {
+          notifyCheatBypassAttempt("wardrobe bypass", target);
+          return;
+        }
       }
       return next(args);
     });
