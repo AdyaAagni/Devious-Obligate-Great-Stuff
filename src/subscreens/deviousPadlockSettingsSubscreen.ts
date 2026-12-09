@@ -1097,7 +1097,7 @@ export class DeviousPadlockSettingsSubscreen extends BaseSubscreen {
                             y: 450,
                             width: 900,
                             height: 215,
-                            text: "Add specific member numbers (or tap players currently in the room) who receive keyholder access to unlock and configure this item — supported on all Base Locks (including Owner & Lovers locks for DOGS users). Only the lock owner can edit this list.",
+                            text: "Add specific member numbers (or tap players currently in the room) who receive keyholder access to configure this item (and unlock Exclusive Padlocks) — supported on all Base Locks (including Owner & Lovers locks for DOGS users). Only the lock owner can edit this list.",
                             withBackground: true,
                             padding: 2
                         });
@@ -1171,7 +1171,7 @@ export class DeviousPadlockSettingsSubscreen extends BaseSubscreen {
                         });
 
                         this.createText({
-                            text: "Extra protection on top of automatic lock reapplying (reapply always stays enabled). Blocks unauthorized release, unlock, item-removal, item-replacement, outfit-override, and force-leave bypasses from external mods — both on yourself and on other players — while keeping official Bondage Club safewords and keyholders working normally.",
+                            text: "Extra protection on top of automatic lock reapplying (reapply always stays enabled). Blocks unauthorized release, unlock, item-removal, item-replacement, outfit-override, and force-leave bypasses from external mods — both on yourself and on other players — while keeping authorized keyholders working normally.",
                             x: 100,
                             y: 400,
                             width: 950,
