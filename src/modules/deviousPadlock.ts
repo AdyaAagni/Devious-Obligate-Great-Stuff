@@ -453,7 +453,7 @@ function hasPreventCheatButtonsActive(target: Character = Player): boolean {
 	return false;
 }
 
-function hasPreventCheatCommandsActive(target: Character = Player): boolean {
+function hasPreventCheatCommandsActive(target: Character = Player, actor: Character = Player): boolean {
 	if (!target) return false;
 	if (target.IsPlayer()) {
 		if (!modStorage.deviousPadlock?.state || deviousPadlockTriggerCooldown.state) return false;
@@ -472,7 +472,10 @@ function hasPreventCheatCommandsActive(target: Character = Player): boolean {
 	if (!remoteGroups) return false;
 	for (const rawGroup of Object.keys(remoteGroups)) {
 		const groupName = rawGroup as AssetGroupItemName;
-		if (getPadlockSettings(target, groupName)?.preventCheatCommands) {
+		if (
+			getPadlockSettings(target, groupName)?.preventCheatCommands &&
+			!hasKeyToPadlock(groupName, actor, target)
+		) {
 			return true;
 		}
 	}
@@ -531,21 +534,65 @@ function notifyCheatBypassAttempt(_actionLabel: string, target: Character = Play
 	}
 }
 
+function resolveCommandTargetCharacter(commandArgs: string[]): Character | null {
+	if (!Array.isArray(ChatRoomCharacter) || commandArgs.length === 0) return null;
+	const firstArg = commandArgs[0]?.trim();
+	if (!firstArg) return null;
+
+	if (/^\d+$/.test(firstArg)) {
+		const num = Number.parseInt(firstArg, 10);
+		const byNumber = ChatRoomCharacter.find((c) => c.MemberNumber === num);
+		if (byNumber) return byNumber;
+	}
+
+	const lowerArg = firstArg.toLowerCase();
+	const byName = ChatRoomCharacter.find((c) => {
+		const nick = getNickname(c)?.toLowerCase();
+		const name = c.Name?.toLowerCase();
+		return nick === lowerArg || name === lowerArg;
+	});
+	return byName ?? null;
+}
+
 function checkAndBlockCheatCommand(rawMessage: unknown): boolean {
 	if (typeof rawMessage !== "string") return false;
-	if (!hasPreventCheatCommandsActive(Player)) return false;
 
-	const trimmed = rawMessage.trim().toLowerCase();
+	const trimmed = rawMessage.trim();
 	if (!trimmed.startsWith("/")) return false;
 
-	const commandWord = trimmed.split(/\s+/)[0];
+	const parts = trimmed.split(/\s+/);
+	const commandWord = parts[0].toLowerCase();
 	if (!KNOWN_CHEAT_COMMANDS.includes(commandWord)) return false;
+
+	const explicitTarget = resolveCommandTargetCharacter(parts.slice(1));
+
+	let shouldBlock = false;
+	let tauntTarget: Character = Player;
+
+	if (explicitTarget && !explicitTarget.IsPlayer()) {
+		if (hasPreventCheatCommandsActive(explicitTarget, Player)) {
+			shouldBlock = true;
+			tauntTarget = explicitTarget;
+		} else if (!Player.CanInteract() && hasPreventCheatCommandsActive(Player, Player)) {
+			shouldBlock = true;
+			tauntTarget = Player;
+		}
+	} else if (hasPreventCheatCommandsActive(Player, Player)) {
+		shouldBlock = true;
+		tauntTarget = Player;
+	}
+
+	if (!shouldBlock) return false;
 
 	const now = Date.now();
 	if (now - lastCheatBypassNoticeTime >= 1500) {
 		lastCheatBypassNoticeTime = now;
 		if (ServerPlayerIsInChatRoom()) {
-			messagesManager.sendAction(pickRandomTaunt(CHEAT_COMMAND_TAUNTS)(getNickname(Player), commandWord));
+			if (tauntTarget.IsPlayer()) {
+				messagesManager.sendAction(pickRandomTaunt(CHEAT_COMMAND_TAUNTS)(getNickname(Player), commandWord));
+			} else {
+				messagesManager.sendAction(pickRandomTaunt(CHEAT_BYPASS_TAUNTS_OTHER)(getNickname(Player), getNickname(tauntTarget)));
+			}
 		}
 	}
 	return true;
@@ -2221,13 +2268,29 @@ export async function loadDeviousPadlock(): Promise<void> {
 		});
 	});
 
-	hookFunction("DialogCanUnlock", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
+	// Standard DOGS unlock permission check (runs at ADD_BEHAVIOR so external mods are NOT overridden when anti-cheat buttons are disabled)
+	hookFunction("DialogCanUnlock", HookPriority.ADD_BEHAVIOR, (args, next) => {
 		const [target, item] = args;
-		const itemGroupName = item.Asset?.Group?.Name as AssetGroupItemName | undefined;
+		const itemGroupName = item?.Asset?.Group?.Name as AssetGroupItemName | undefined;
 		if (itemGroupName && isDeviousLock(item, target) && (target.IsPlayer() || target.DOGS)) {
 			const settings = getPadlockSettings(target, itemGroupName);
 			if (!settings) return next(args);
 			return hasKeyToPadlock(itemGroupName, Player, target);
+		}
+		return next(args);
+	});
+
+	// Strict OVERRIDE_BEHAVIOR unlock block ONLY when preventCheatButtons is explicitly enabled on this slot
+	hookFunction("DialogCanUnlock", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
+		const [target, item] = args;
+		const itemGroupName = item?.Asset?.Group?.Name as AssetGroupItemName | undefined;
+		if (
+			target &&
+			itemGroupName &&
+			isDeviousLock(item, target) &&
+			isGroupProtectedFromCheatButtons(itemGroupName, target)
+		) {
+			return false;
 		}
 		return next(args);
 	});
@@ -2323,9 +2386,28 @@ export async function loadDeviousPadlock(): Promise<void> {
 		return ret;
 	});
 
-	// Block unauthorized release/escape buttons (e.g., UltraBC / BCC Total Release & Release) on both self and other players
+	// Single-slot release: only block if that specific slot actually has preventCheatButtons enabled
+	safeHookOptional("CharacterRelease", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
+		const target = args[0] as Character | undefined;
+		const groupName = args[1] as AssetGroupItemName | undefined;
+		if (
+			target &&
+			ServerPlayerIsInChatRoom() &&
+			isExternalBypassContext()
+		) {
+			const shouldBlock = typeof groupName === "string"
+				? isGroupProtectedFromCheatButtons(groupName, target)
+				: hasPreventCheatButtonsActive(target);
+			if (shouldBlock) {
+				notifyCheatBypassAttempt("release button", target);
+				return;
+			}
+		}
+		return next(args);
+	});
+
+	// Block unauthorized full-body release/escape buttons on both self and other players
 	[
-		"CharacterRelease",
 		"CharacterReleaseTotal",
 		"CharacterReleaseFromLock",
 		"CharacterReleaseNoLock",
@@ -2720,7 +2802,7 @@ export async function loadDeviousPadlock(): Promise<void> {
 
 	hookFunction("CommandExecute", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
 		if (checkAndBlockCheatCommand(args[0])) {
-			return false;
+			return true;
 		}
 		return next(args);
 	});
