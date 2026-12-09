@@ -9961,8 +9961,30 @@ One of mods you are using is using an old version of SDK. It will work for now b
   var lastTrustedUserClickTime = 0;
   var lastCheatBypassNoticeTime = 0;
   var hasInstalledTrustedClickTracker = false;
+  var activeCheatCommandUntil = 0;
+  var activeCheatCommandTargetNumber = null;
   var pendingRemoteDeviousPadlocks = /* @__PURE__ */ new Map();
   var missingProtectedLockSince = /* @__PURE__ */ new Map();
+  var activeProtectedSnapshots = /* @__PURE__ */ new Map();
+  var lastKnownProtectedItems = /* @__PURE__ */ new Map();
+  var ROOM_LEAVE_CHEAT_COMMANDS = /* @__PURE__ */ new Set([
+    "/quit",
+    "/leave",
+    "/exit",
+    "/leaveroom",
+    "/forceleave",
+    "/kickself",
+    "/rejoin",
+    "/lobby",
+    "/mainhall",
+    "/disconnect",
+    "/tp",
+    "/teleport",
+    "/join",
+    "/joinroom",
+    "/goto",
+    "/room"
+  ]);
   function runDogsInternalAction(fn) {
     dogsInternalActionDepth++;
     try {
@@ -10191,6 +10213,27 @@ One of mods you are using is using an old version of SDK. It will work for now b
     if (!settings?.preventCheatButtons) return false;
     return !hasKeyToPadlock(groupName, Player, target);
   }
+  function isGroupProtectedFromCheatCommands(groupName, target = Player) {
+    if (!groupName || !target) return false;
+    if (target.IsPlayer()) {
+      if (!modStorage.deviousPadlock?.state || deviousPadlockTriggerCooldown.state) return false;
+      if (!modStorage.deviousPadlock.itemGroups?.[groupName]) return false;
+    } else {
+      if (!target.DOGS?.deviousPadlock?.state) return false;
+      if (!target.DOGS.deviousPadlock.itemGroups?.[groupName]) return false;
+    }
+    const settings = getPadlockSettings(target, groupName);
+    if (!settings?.preventCheatCommands) return false;
+    if (target.IsPlayer()) return true;
+    return !hasKeyToPadlock(groupName, Player, target);
+  }
+  function isGroupProtectedNow(groupName, target = Player) {
+    if (isGroupProtectedFromCheatButtons(groupName, target)) return true;
+    if (Date.now() < activeCheatCommandUntil && (activeCheatCommandTargetNumber === null || target.MemberNumber === activeCheatCommandTargetNumber) && isGroupProtectedFromCheatCommands(groupName, target)) {
+      return true;
+    }
+    return false;
+  }
   function hasPreventCheatButtonsActive(target = Player) {
     if (!target) return false;
     if (target.IsPlayer()) {
@@ -10213,6 +10256,166 @@ One of mods you are using is using an old version of SDK. It will work for now b
       }
     }
     return false;
+  }
+  function hasAnyProtectedSlotNow(target = Player) {
+    if (!target) return false;
+    const itemGroups = target.IsPlayer() ? modStorage.deviousPadlock?.itemGroups : target.DOGS?.deviousPadlock?.itemGroups;
+    if (!itemGroups) return false;
+    for (const rawGroup of Object.keys(itemGroups)) {
+      if (isGroupProtectedNow(rawGroup, target)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  function hasUnprotectedWornRestraintsOrLocks(target) {
+    if (!target || !Array.isArray(target.Appearance)) return false;
+    for (const item of target.Appearance) {
+      const group = item?.Asset?.Group;
+      const groupName = group?.Name;
+      if (!groupName || !group.IsItem()) continue;
+      const isRestraintOrLocked = Boolean(item.Property?.LockedBy) || Boolean(item.Asset?.IsRestraint) || groupName.startsWith("Item");
+      if (!isRestraintOrLocked) continue;
+      if (!isGroupProtectedFromCheatCommands(groupName, target) && !isGroupProtectedFromCheatButtons(groupName, target)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  function refreshProtectedItemsCache(target) {
+    if (!target || typeof target.MemberNumber !== "number" || !Array.isArray(target.Appearance)) return;
+    const itemGroups = target.IsPlayer() ? modStorage.deviousPadlock?.itemGroups : target.DOGS?.deviousPadlock?.itemGroups;
+    if (!itemGroups) {
+      lastKnownProtectedItems.delete(target.MemberNumber);
+      return;
+    }
+    let charCache = lastKnownProtectedItems.get(target.MemberNumber);
+    if (!charCache) {
+      charCache = /* @__PURE__ */ new Map();
+      lastKnownProtectedItems.set(target.MemberNumber, charCache);
+    }
+    const activeGroups = /* @__PURE__ */ new Set();
+    for (const rawGroup of Object.keys(itemGroups)) {
+      const groupName = rawGroup;
+      const settings = getPadlockSettings(target, groupName);
+      if (!settings || !settings.preventCheatButtons && !settings.preventCheatCommands) continue;
+      activeGroups.add(groupName);
+      const currentItem = InventoryGet(target, groupName);
+      if (currentItem && currentItem.Asset?.Name === settings.item.name && Boolean(currentItem.Property?.LockedBy)) {
+        charCache.set(groupName, cloneDeep_default(currentItem));
+      }
+    }
+    for (const cachedGroup of [...charCache.keys()]) {
+      if (!activeGroups.has(cachedGroup)) {
+        charCache.delete(cachedGroup);
+      }
+    }
+  }
+  function snapshotProtectedItems(target) {
+    const snapshots = /* @__PURE__ */ new Map();
+    if (!target || !Array.isArray(target.Appearance)) return snapshots;
+    const itemGroups = target.IsPlayer() ? modStorage.deviousPadlock?.itemGroups : target.DOGS?.deviousPadlock?.itemGroups;
+    if (!itemGroups) return snapshots;
+    for (const rawGroup of Object.keys(itemGroups)) {
+      const groupName = rawGroup;
+      if (!isGroupProtectedNow(groupName, target)) continue;
+      const settings = getPadlockSettings(target, groupName);
+      const currentItem = InventoryGet(target, groupName);
+      if (currentItem && (!settings || currentItem.Asset?.Name === settings.item.name) && Boolean(currentItem.Property?.LockedBy)) {
+        snapshots.set(groupName, cloneDeep_default(currentItem));
+      }
+    }
+    return snapshots;
+  }
+  function getProtectedItemBackup(target, groupName, extraSnapshots) {
+    const fromExtra = extraSnapshots?.get(groupName);
+    if (fromExtra) return cloneDeep_default(fromExtra);
+    if (typeof target.MemberNumber === "number") {
+      const fromActive = activeProtectedSnapshots.get(target.MemberNumber)?.get(groupName);
+      if (fromActive) return cloneDeep_default(fromActive);
+      const fromCache = lastKnownProtectedItems.get(target.MemberNumber)?.get(groupName);
+      if (fromCache) return cloneDeep_default(fromCache);
+    }
+    const settings = getPadlockSettings(target, groupName);
+    const currentItem = InventoryGet(target, groupName);
+    if (currentItem && settings && currentItem.Asset?.Name === settings.item.name && Boolean(currentItem.Property?.LockedBy)) {
+      return cloneDeep_default(currentItem);
+    }
+    if (target.IsPlayer() && settings) {
+      const rebuilt = buildRestoredItem(groupName, settings.item);
+      if (rebuilt) {
+        ensureValidatedDeviousLock(rebuilt, groupName, settings.owner, settings.baseLock);
+        return rebuilt;
+      }
+    }
+    return null;
+  }
+  function restoreProtectedSlotsOnCharacter(target, extraSnapshots) {
+    if (!target || !Array.isArray(target.Appearance)) {
+      return { tampered: false, unrestorable: false };
+    }
+    const itemGroups = target.IsPlayer() ? modStorage.deviousPadlock?.itemGroups : target.DOGS?.deviousPadlock?.itemGroups;
+    if (!itemGroups) return { tampered: false, unrestorable: false };
+    let restoredAny = false;
+    let unrestorable = false;
+    for (const rawGroup of Object.keys(itemGroups)) {
+      const groupName = rawGroup;
+      if (!isGroupProtectedNow(groupName, target)) continue;
+      const settings = getPadlockSettings(target, groupName);
+      if (!settings) continue;
+      const currentItem = InventoryGet(target, groupName);
+      const isIntact = currentItem != null && currentItem.Asset?.Name === settings.item.name && Boolean(currentItem.Property?.LockedBy);
+      if (!isIntact) {
+        const backup = getProtectedItemBackup(target, groupName, extraSnapshots);
+        if (backup) {
+          for (let i = target.Appearance.length - 1; i >= 0; i--) {
+            if (target.Appearance[i]?.Asset?.Group?.Name === groupName) {
+              target.Appearance.splice(i, 1);
+            }
+          }
+          target.Appearance.push(backup);
+          restoredAny = true;
+        } else {
+          unrestorable = true;
+        }
+      }
+    }
+    if (restoredAny) {
+      runDogsInternalAction(() => CharacterRefresh(target, false));
+    }
+    return { tampered: restoredAny || unrestorable, unrestorable };
+  }
+  function sanitizeBundleForProtectedSlots(target, bundle) {
+    const itemGroups = target.IsPlayer() ? modStorage.deviousPadlock?.itemGroups : target.DOGS?.deviousPadlock?.itemGroups;
+    if (!itemGroups) return { tampered: false, unrestorable: false };
+    let restoredAny = false;
+    let unrestorable = false;
+    for (const rawGroup of Object.keys(itemGroups)) {
+      const groupName = rawGroup;
+      if (!isGroupProtectedNow(groupName, target)) continue;
+      const settings = getPadlockSettings(target, groupName);
+      if (!settings) continue;
+      const bundledItem = bundle.find((entry) => entry?.Group === groupName);
+      const isIntact = bundledItem != null && bundledItem.Name === settings.item.name && Boolean(bundledItem.Property?.LockedBy);
+      if (!isIntact) {
+        const backup = getProtectedItemBackup(target, groupName);
+        if (backup) {
+          const packed = ServerAppearanceBundle([backup])[0];
+          if (packed) {
+            for (let i = bundle.length - 1; i >= 0; i--) {
+              if (bundle[i]?.Group === groupName) {
+                bundle.splice(i, 1);
+              }
+            }
+            bundle.push(packed);
+            restoredAny = true;
+            continue;
+          }
+        }
+        unrestorable = true;
+      }
+    }
+    return { tampered: restoredAny || unrestorable, unrestorable };
   }
   function hasPreventCheatCommandsActive(target = Player, actor = Player) {
     if (!target) return false;
@@ -10304,30 +10507,46 @@ One of mods you are using is using an old version of SDK. It will work for now b
     const parts = trimmed.split(/\s+/);
     const commandWord = parts[0].toLowerCase();
     if (!KNOWN_CHEAT_COMMANDS.includes(commandWord)) return false;
-    const explicitTarget = resolveCommandTargetCharacter(parts.slice(1));
-    let shouldBlock = false;
-    let tauntTarget = Player;
-    if (explicitTarget && !explicitTarget.IsPlayer()) {
-      if (hasPreventCheatCommandsActive(explicitTarget, Player)) {
-        shouldBlock = true;
-        tauntTarget = explicitTarget;
-      } else if (!Player.CanInteract() && hasPreventCheatCommandsActive(Player, Player)) {
-        shouldBlock = true;
-        tauntTarget = Player;
+    if (ROOM_LEAVE_CHEAT_COMMANDS.has(commandWord)) {
+      if (!hasPreventCheatCommandsActive(Player, Player)) return false;
+      const now2 = Date.now();
+      if (now2 - lastCheatBypassNoticeTime >= 1500) {
+        lastCheatBypassNoticeTime = now2;
+        if (ServerPlayerIsInChatRoom()) {
+          messagesManager.sendAction(pickRandomTaunt(CHEAT_COMMAND_TAUNTS)(getNickname(Player), commandWord));
+        }
       }
-    } else if (hasPreventCheatCommandsActive(Player, Player)) {
-      shouldBlock = true;
-      tauntTarget = Player;
+      return true;
     }
-    if (!shouldBlock) return false;
+    const explicitTarget = resolveCommandTargetCharacter(parts.slice(1));
+    const target = explicitTarget ?? Player;
+    if (!target.IsPlayer() && !Player.CanInteract() && hasPreventCheatCommandsActive(Player, Player)) {
+      const now2 = Date.now();
+      if (now2 - lastCheatBypassNoticeTime >= 1500) {
+        lastCheatBypassNoticeTime = now2;
+        if (ServerPlayerIsInChatRoom()) {
+          messagesManager.sendAction(pickRandomTaunt(CHEAT_COMMAND_TAUNTS)(getNickname(Player), commandWord));
+        }
+      }
+      return true;
+    }
+    if (!hasPreventCheatCommandsActive(target, Player)) {
+      return false;
+    }
+    if (hasUnprotectedWornRestraintsOrLocks(target)) {
+      refreshProtectedItemsCache(target);
+      activeCheatCommandUntil = Date.now() + 2500;
+      activeCheatCommandTargetNumber = typeof target.MemberNumber === "number" ? target.MemberNumber : null;
+      return false;
+    }
     const now = Date.now();
     if (now - lastCheatBypassNoticeTime >= 1500) {
       lastCheatBypassNoticeTime = now;
       if (ServerPlayerIsInChatRoom()) {
-        if (tauntTarget.IsPlayer()) {
+        if (target.IsPlayer()) {
           messagesManager.sendAction(pickRandomTaunt(CHEAT_COMMAND_TAUNTS)(getNickname(Player), commandWord));
         } else {
-          messagesManager.sendAction(pickRandomTaunt(CHEAT_BYPASS_TAUNTS_OTHER)(getNickname(Player), getNickname(tauntTarget)));
+          messagesManager.sendAction(pickRandomTaunt(CHEAT_BYPASS_TAUNTS_OTHER)(getNickname(Player), getNickname(target)));
         }
       }
     }
@@ -10346,38 +10565,6 @@ One of mods you are using is using an old version of SDK. It will work for now b
       }
     }
     return null;
-  }
-  function hasStrippedProtectedLockInAppearance(target) {
-    const itemGroups = target.IsPlayer() ? modStorage.deviousPadlock?.itemGroups : target.DOGS?.deviousPadlock?.itemGroups;
-    if (!itemGroups) return false;
-    for (const rawGroup of Object.keys(itemGroups)) {
-      const groupName = rawGroup;
-      if (!isGroupProtectedFromCheatButtons(groupName, target)) continue;
-      const settings = getPadlockSettings(target, groupName);
-      if (!settings) continue;
-      const currentItem = InventoryGet(target, groupName);
-      const lockMissing = !currentItem || currentItem.Asset?.Name !== settings.item.name || !currentItem.Property?.LockedBy;
-      if (lockMissing) {
-        return true;
-      }
-    }
-    return false;
-  }
-  function hasStrippedProtectedLockInBundle(target, bundle) {
-    const itemGroups = target.IsPlayer() ? modStorage.deviousPadlock?.itemGroups : target.DOGS?.deviousPadlock?.itemGroups;
-    if (!itemGroups) return false;
-    for (const rawGroup of Object.keys(itemGroups)) {
-      const groupName = rawGroup;
-      if (!isGroupProtectedFromCheatButtons(groupName, target)) continue;
-      const settings = getPadlockSettings(target, groupName);
-      if (!settings) continue;
-      const bundledItem = bundle.find((entry) => entry?.Group === groupName);
-      const lockMissing = !bundledItem || bundledItem.Name !== settings.item.name || !bundledItem.Property?.LockedBy;
-      if (lockMissing) {
-        return true;
-      }
-    }
-    return false;
   }
   function safeHookOptional(fnName, priority, callback) {
     try {
@@ -11315,6 +11502,14 @@ One of mods you are using is using an old version of SDK. It will work for now b
       scheduleStorageSync(250);
       scheduleAppearancePush(250);
     }
+    if (ServerPlayerIsInChatRoom()) {
+      refreshProtectedItemsCache(Player);
+      if (Array.isArray(ChatRoomCharacter)) {
+        ChatRoomCharacter.forEach((c) => {
+          if (!c.IsPlayer()) refreshProtectedItemsCache(c);
+        });
+      }
+    }
     if (modStorage.deviousPadlock?.state && ServerPlayerIsInChatRoom() && !isCheckingDeviousPadlocks && Date.now() >= suppressSelfSyncUntil && isExternalBypassContext()) {
       const now = Date.now();
       let needsRestore = false;
@@ -11669,7 +11864,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
     hookFunction("DialogCanUnlock", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
       const [target, item] = args;
       const itemGroupName = item?.Asset?.Group?.Name;
-      if (target && itemGroupName && isDeviousLock(item, target) && isGroupProtectedFromCheatButtons(itemGroupName, target)) {
+      if (target && itemGroupName && isDeviousLock(item, target) && isGroupProtectedNow(itemGroupName, target)) {
         return false;
       }
       return next(args);
@@ -11692,7 +11887,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
       const [target, itemOrGroupName] = args;
       const item = typeof itemOrGroupName === "string" ? InventoryGet(target, itemOrGroupName) : itemOrGroupName;
       const resolvedGroupName = typeof itemOrGroupName === "string" ? itemOrGroupName : item?.Asset?.Group?.Name;
-      if (target && isExternalBypassContext() && isGroupProtectedFromCheatButtons(resolvedGroupName, target)) {
+      if (target && isExternalBypassContext() && isGroupProtectedNow(resolvedGroupName, target)) {
         notifyCheatBypassAttempt("unlock button", target);
         return;
       }
@@ -11740,7 +11935,10 @@ One of mods you are using is using an old version of SDK. It will work for now b
         remoteSyncDepth--;
       }
       if (Array.isArray(ChatRoomCharacter)) {
-        ChatRoomCharacter.forEach((c) => syncRemoteDeviousLockFlags(c));
+        ChatRoomCharacter.forEach((c) => {
+          syncRemoteDeviousLockFlags(c);
+          refreshProtectedItemsCache(c);
+        });
       }
       return ret;
     });
@@ -11748,10 +11946,26 @@ One of mods you are using is using an old version of SDK. It will work for now b
       const target = args[0];
       const groupName = args[1];
       if (target && ServerPlayerIsInChatRoom() && isExternalBypassContext()) {
-        const shouldBlock = typeof groupName === "string" ? isGroupProtectedFromCheatButtons(groupName, target) : hasPreventCheatButtonsActive(target);
-        if (shouldBlock) {
-          notifyCheatBypassAttempt("release button", target);
-          return;
+        if (typeof groupName === "string") {
+          if (isGroupProtectedNow(groupName, target)) {
+            notifyCheatBypassAttempt("release button", target);
+            return;
+          }
+        } else if (hasAnyProtectedSlotNow(target)) {
+          const snapshots = snapshotProtectedItems(target);
+          const memberKey = typeof target.MemberNumber === "number" ? target.MemberNumber : -1;
+          activeProtectedSnapshots.set(memberKey, snapshots);
+          let ret;
+          try {
+            ret = next(args);
+          } finally {
+            const { tampered } = restoreProtectedSlotsOnCharacter(target, snapshots);
+            activeProtectedSnapshots.delete(memberKey);
+            if (tampered) {
+              notifyCheatBypassAttempt("release button", target);
+            }
+          }
+          return ret;
         }
       }
       return next(args);
@@ -11764,9 +11978,21 @@ One of mods you are using is using an old version of SDK. It will work for now b
     ].forEach((fnName) => {
       safeHookOptional(fnName, HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
         const target = args[0];
-        if (target && ServerPlayerIsInChatRoom() && isExternalBypassContext() && hasPreventCheatButtonsActive(target)) {
-          notifyCheatBypassAttempt("release button", target);
-          return;
+        if (target && ServerPlayerIsInChatRoom() && isExternalBypassContext() && hasAnyProtectedSlotNow(target)) {
+          const snapshots = snapshotProtectedItems(target);
+          const memberKey = typeof target.MemberNumber === "number" ? target.MemberNumber : -1;
+          activeProtectedSnapshots.set(memberKey, snapshots);
+          let ret;
+          try {
+            ret = next(args);
+          } finally {
+            const { tampered } = restoreProtectedSlotsOnCharacter(target, snapshots);
+            activeProtectedSnapshots.delete(memberKey);
+            if (tampered) {
+              notifyCheatBypassAttempt("release button", target);
+            }
+          }
+          return ret;
         }
         return next(args);
       });
@@ -11774,7 +12000,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
     safeHookOptional("InventoryRemove", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
       const target = args[0];
       const groupName = args[1];
-      if (target && isExternalBypassContext() && isGroupProtectedFromCheatButtons(groupName, target)) {
+      if (target && isExternalBypassContext() && isGroupProtectedNow(groupName, target)) {
         notifyCheatBypassAttempt("remove item button", target);
         return;
       }
@@ -11784,7 +12010,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
       const target = args[0];
       const groupName = args[2];
       if (target && isExternalBypassContext()) {
-        if (isGroupProtectedFromCheatButtons(groupName, target)) {
+        if (isGroupProtectedNow(groupName, target)) {
           notifyCheatBypassAttempt("replace locked item", target);
           return InventoryGet(target, groupName);
         }
@@ -11799,9 +12025,12 @@ One of mods you are using is using an old version of SDK. It will work for now b
     safeHookOptional("ServerAppearanceLoadFromBundle", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
       const target = args[0];
       const bundle = args[2];
-      if (target && CurrentScreen === "ChatRoom" && ServerPlayerIsInChatRoom() && isExternalBypassContext() && hasPreventCheatButtonsActive(target) && Array.isArray(bundle) && hasStrippedProtectedLockInBundle(target, bundle)) {
-        notifyCheatBypassAttempt("outfit/appearance override", target);
-        return;
+      if (target && CurrentScreen === "ChatRoom" && ServerPlayerIsInChatRoom() && isExternalBypassContext() && hasAnyProtectedSlotNow(target) && Array.isArray(bundle)) {
+        const { tampered, unrestorable } = sanitizeBundleForProtectedSlots(target, bundle);
+        if (tampered) {
+          notifyCheatBypassAttempt("outfit/appearance override", target);
+          if (unrestorable) return;
+        }
       }
       return next(args);
     });
@@ -11903,7 +12132,10 @@ One of mods you are using is using an old version of SDK. It will work for now b
         remoteSyncDepth--;
       }
       if (Array.isArray(ChatRoomCharacter)) {
-        ChatRoomCharacter.forEach((c) => syncRemoteDeviousLockFlags(c));
+        ChatRoomCharacter.forEach((c) => {
+          syncRemoteDeviousLockFlags(c);
+          refreshProtectedItemsCache(c);
+        });
       }
       checkDeviousPadlocks(Player, true);
       return ret;
@@ -11912,7 +12144,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
       if (remoteControlIsInteracting) return next(args);
       const target = args[0];
       const groupName = args[1];
-      if (target && groupName && isExternalBypassContext() && isGroupProtectedFromCheatButtons(groupName, target)) {
+      if (target && groupName && isExternalBypassContext() && isGroupProtectedNow(groupName, target)) {
         const settings = getPadlockSettings(target, groupName);
         const currentItem = InventoryGet(target, groupName);
         const lockMissing = !settings || !currentItem || currentItem.Asset?.Name !== settings.item.name || !currentItem.Property?.LockedBy;
@@ -11920,6 +12152,8 @@ One of mods you are using is using an old version of SDK. It will work for now b
           notifyCheatBypassAttempt("item update bypass", target);
           if (target.IsPlayer()) {
             window.setTimeout(() => checkDeviousPadlocks(null, false), 0);
+          } else {
+            restoreProtectedSlotsOnCharacter(target);
           }
           return;
         }
@@ -11933,12 +12167,17 @@ One of mods you are using is using an old version of SDK. It will work for now b
     safeHookOptional("ChatRoomCharacterUpdate", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
       if (remoteControlIsInteracting) return next(args);
       const target = args[0];
-      if (target && isExternalBypassContext() && hasPreventCheatButtonsActive(target) && hasStrippedProtectedLockInAppearance(target)) {
-        notifyCheatBypassAttempt("character update bypass", target);
-        if (target.IsPlayer()) {
-          window.setTimeout(() => checkDeviousPadlocks(null, false), 0);
+      if (target && isExternalBypassContext() && hasAnyProtectedSlotNow(target)) {
+        const { tampered, unrestorable } = restoreProtectedSlotsOnCharacter(target);
+        if (tampered) {
+          notifyCheatBypassAttempt("character update bypass", target);
+          if (unrestorable) {
+            if (target.IsPlayer()) {
+              window.setTimeout(() => checkDeviousPadlocks(null, false), 0);
+            }
+            return;
+          }
         }
-        return;
       }
       const ret = next(args);
       if (target?.IsPlayer() && dogsInternalActionDepth === 0) {
@@ -11955,10 +12194,13 @@ One of mods you are using is using an old version of SDK. It will work for now b
       }
       const [data] = args;
       const item = data?.Item;
-      const target2 = item?.Target === Player.MemberNumber ? Player : getPlayer(item?.Target);
-      if (!target2?.IsPlayer()) return;
+      const targetChar = item?.Target === Player.MemberNumber ? Player : getPlayer(item?.Target);
+      if (targetChar) {
+        refreshProtectedItemsCache(targetChar);
+      }
+      if (!targetChar?.IsPlayer()) return;
       const target1 = getPlayer(data?.Source) ?? null;
-      onAppearanceChange(target1, target2);
+      onAppearanceChange(target1, targetChar);
     });
     hookFunction("ChatRoomSyncSingle", HookPriority.OBSERVE, (args, next) => {
       remoteSyncDepth++;
@@ -11968,10 +12210,13 @@ One of mods you are using is using an old version of SDK. It will work for now b
         remoteSyncDepth--;
       }
       const [data] = args;
-      const target2 = data?.Character?.MemberNumber === Player.MemberNumber ? Player : getPlayer(data?.Character?.MemberNumber);
-      if (!target2?.IsPlayer()) return;
+      const targetChar = data?.Character?.MemberNumber === Player.MemberNumber ? Player : getPlayer(data?.Character?.MemberNumber);
+      if (targetChar) {
+        refreshProtectedItemsCache(targetChar);
+      }
+      if (!targetChar?.IsPlayer()) return;
       const target1 = getPlayer(data?.SourceMemberNumber) ?? null;
-      onAppearanceChange(target1, target2);
+      onAppearanceChange(target1, targetChar);
     });
     hookFunction("ElementButton.CreateForAsset", HookPriority.OBSERVE, (args, next) => {
       args[4] ??= {};
@@ -12066,7 +12311,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
             const targetNum = typeof payload.Target === "number" ? payload.Target : void 0;
             const groupName = payload.Group;
             const target = targetNum === Player.MemberNumber ? Player : targetNum !== void 0 ? getPlayer(targetNum) : null;
-            if (target && groupName && isGroupProtectedFromCheatButtons(groupName, target)) {
+            if (target && groupName && isGroupProtectedNow(groupName, target)) {
               const settings = getPadlockSettings(target, groupName);
               const prop = payload.Property;
               const lockMissing = !settings || payload.Name !== settings.item.name || !prop?.LockedBy;
@@ -12074,21 +12319,26 @@ One of mods you are using is using an old version of SDK. It will work for now b
                 notifyCheatBypassAttempt("direct item packet bypass", target);
                 if (target.IsPlayer()) {
                   window.setTimeout(() => checkDeviousPadlocks(null, false), 0);
+                } else {
+                  restoreProtectedSlotsOnCharacter(target);
                 }
                 return;
               }
             }
           } else if (command === "ChatRoomCharacterUpdate" && Array.isArray(payload.Appearance)) {
             const target = resolveCharacterFromUpdatePayload(payload);
-            if (target && hasPreventCheatButtonsActive(target) && hasStrippedProtectedLockInBundle(
-              target,
-              payload.Appearance
-            )) {
-              notifyCheatBypassAttempt("direct character packet bypass", target);
-              if (target.IsPlayer()) {
-                window.setTimeout(() => checkDeviousPadlocks(null, false), 0);
+            if (target && hasAnyProtectedSlotNow(target)) {
+              const { tampered, unrestorable } = sanitizeBundleForProtectedSlots(
+                target,
+                payload.Appearance
+              );
+              if (tampered) {
+                notifyCheatBypassAttempt("direct character packet bypass", target);
+                if (target.IsPlayer()) {
+                  window.setTimeout(() => checkDeviousPadlocks(null, false), 0);
+                }
+                if (unrestorable) return;
               }
-              return;
             }
           }
         }
