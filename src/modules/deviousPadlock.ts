@@ -536,6 +536,25 @@ function hasUnprotectedWornRestraintsOrLocks(target: Character): boolean {
 	return false;
 }
 
+/**
+ * Safely clones a Bondage Club appearance item while preserving the exact `Asset`
+ * reference required by CommonDrawAppearanceBuild (`item.Asset === Layer.Asset`).
+ */
+function cloneAppearanceItem(item: Item): Item {
+	const canonicalAsset =
+		item.Asset?.Group?.Name && item.Asset?.Name
+			? (AssetGet(item.Asset.Group.Family, item.Asset.Group.Name, item.Asset.Name) ?? item.Asset)
+			: item.Asset;
+	const copy: Item = {
+		...item,
+		Asset: canonicalAsset
+	};
+	if (item.Color !== undefined) copy.Color = cloneDeep(item.Color);
+	if (item.Property !== undefined) copy.Property = cloneDeep(item.Property);
+	if (item.Craft !== undefined) copy.Craft = cloneDeep(item.Craft);
+	return copy;
+}
+
 function refreshProtectedItemsCache(target: Character | null | undefined): void {
 	if (!target || typeof target.MemberNumber !== "number" || !Array.isArray(target.Appearance)) return;
 	const itemGroups = target.IsPlayer()
@@ -564,7 +583,7 @@ function refreshProtectedItemsCache(target: Character | null | undefined): void 
 			currentItem.Asset?.Name === settings.item.name &&
 			Boolean(currentItem.Property?.LockedBy)
 		) {
-			charCache.set(groupName, cloneDeep(currentItem));
+			charCache.set(groupName, cloneAppearanceItem(currentItem));
 		}
 	}
 
@@ -593,7 +612,7 @@ function snapshotProtectedItems(target: Character): Map<AssetGroupItemName, Item
 			(!settings || currentItem.Asset?.Name === settings.item.name) &&
 			Boolean(currentItem.Property?.LockedBy)
 		) {
-			snapshots.set(groupName, cloneDeep(currentItem));
+			snapshots.set(groupName, cloneAppearanceItem(currentItem));
 		}
 	}
 	return snapshots;
@@ -605,14 +624,14 @@ function getProtectedItemBackup(
 	extraSnapshots?: Map<AssetGroupItemName, Item>
 ): Item | null {
 	const fromExtra = extraSnapshots?.get(groupName);
-	if (fromExtra) return cloneDeep(fromExtra);
+	if (fromExtra) return cloneAppearanceItem(fromExtra);
 
 	if (typeof target.MemberNumber === "number") {
 		const fromActive = activeProtectedSnapshots.get(target.MemberNumber)?.get(groupName);
-		if (fromActive) return cloneDeep(fromActive);
+		if (fromActive) return cloneAppearanceItem(fromActive);
 
 		const fromCache = lastKnownProtectedItems.get(target.MemberNumber)?.get(groupName);
-		if (fromCache) return cloneDeep(fromCache);
+		if (fromCache) return cloneAppearanceItem(fromCache);
 	}
 
 	const settings = getPadlockSettings(target, groupName);
@@ -623,7 +642,7 @@ function getProtectedItemBackup(
 		currentItem.Asset?.Name === settings.item.name &&
 		Boolean(currentItem.Property?.LockedBy)
 	) {
-		return cloneDeep(currentItem);
+		return cloneAppearanceItem(currentItem);
 	}
 
 	if (target.IsPlayer() && settings) {
