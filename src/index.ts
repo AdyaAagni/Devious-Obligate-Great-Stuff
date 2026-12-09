@@ -16,10 +16,19 @@ import { getText } from "zois-core/localization";
 import changelog from "../changelog.json";
 import { showChangelogModal } from "zois-core/changelogs";
 
-const MOD_VERSION = "Experimental 1.02";
+const MOD_VERSION = "Experimental 1.03";
 const MY_GITHUB_REPO_URL = "https://github.com/AdyaAagni/Devious-Obligate-Great-Stuff";
 
 const CHANGELOG_ENTRIES: Array<{ title: string; items: string[] }> = [
+    {
+        title: "Experimental 1.03",
+        items: [
+            "Added a 'Players in room' quick-select list inside the Key Holders tab so you can add or remove present players with a single click/tap.",
+            "Enabled Member Numbers on ALL Base Locks (Exclusive, Lovers, and Owner), manageable strictly by the lock owner (or the wearer's Owner on Owner Padlocks) — allowing authorized DOGS members to configure locked items (such as Chastity Belts) while non-DOGS players remain natively blocked.",
+            "Added an optional Immersive Mode checkbox in the Devious Padlock settings menu that locks the Enable switch while wearing an active Devious Padlock.",
+            "Added a 'Locked on: <timestamp>' line to the General tab showing when the padlock was placed."
+        ]
+    },
     {
         title: "Experimental 1.02",
         items: [
@@ -27,7 +36,7 @@ const CHANGELOG_ENTRIES: Array<{ title: string; items: string[] }> = [
             "Fixed an issue where outfits with many Devious Padlocks (e.g. BCX item imports) failed to sync properly by drastically reducing room sync payload size.",
             "Strengthened anti-cheat protection against external mods, covering direct packet bypasses, silent tampering, and unauthorized attempts to free other players.",
             "Expanded the blocked cheat command list and clarified in the Advanced tab that automatic lock reapplying always stays enabled.",
-            "Added a subtle golden Devious Padlock badge above DOGS users in chat rooms (positioned cleanly below BCX with a version tooltip on hover, toggleable in the DOGS main menu)."
+            "Added a subtle golden Devious Padlock badge above DOGS users in chat rooms (red for outdated versions, hover or tap on tablets for version tooltip)."
         ]
     },
     {
@@ -267,7 +276,7 @@ function patchChangelogModal(root: Node): void {
     if (modalBox.dataset.dogsCustomChangelog === "true") return;
     modalBox.dataset.dogsCustomChangelog = "true";
 
-    // Remove the extra "v" in "vExperimental 1.02" inside the modal header
+    // Remove the extra "v" in "vExperimental 1.03" inside the modal header
     const walker = document.createTreeWalker(headerEl, NodeFilter.SHOW_TEXT);
     let textNode = walker.nextNode();
     while (textNode) {

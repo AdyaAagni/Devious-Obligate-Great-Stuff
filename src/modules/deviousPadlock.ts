@@ -79,6 +79,7 @@ export interface DeviousPadlockSettings {
 	item: SavedItem
 	owner: number
 	lockTag?: string
+	lockedAt?: string
 	baseLock?: BasePadlock
 	minimumRole?: KeyHolderMinimumRole
 	memberNumbers?: number[]
@@ -91,6 +92,8 @@ export interface DeviousPadlockSettings {
 		hash: string
 	}
 }
+
+export type SyncablePadlockConfig = Omit<DeviousPadlockSettings, "item" | "owner" | "lockTag" | "lockedAt">;
 
 let deviousPadlockTriggerCooldown: {
 	count: number,
@@ -114,9 +117,26 @@ let remoteSyncDepth = 0;
 let lastTrustedUserClickTime = 0;
 let lastCheatBypassNoticeTime = 0;
 let hasInstalledTrustedClickTracker = false;
+let hasInstalledCheatCommandKeyGuard = false;
+let activeCheatCommandUntil = 0;
+let activeCheatCommandTargetNumber: number | null = null;
 
 const pendingRemoteDeviousPadlocks = new Map<AssetGroupItemName, { ownerId: number; expiresAt: number }>();
 const missingProtectedLockSince = new Map<AssetGroupItemName, number>();
+const activeProtectedSnapshots = new Map<number, Map<AssetGroupItemName, Item>>();
+const lastKnownProtectedItems = new Map<number, Map<AssetGroupItemName, Item>>();
+
+const ROOM_LEAVE_CHEAT_COMMANDS = new Set<string>([
+	"/quit", "/leave", "/exit", "/leaveroom", "/forceleave", "/kickself",
+	"/rejoin", "/lobby", "/mainhall", "/disconnect", "/tp", "/teleport",
+	"/join", "/joinroom", "/goto", "/room"
+]);
+
+// Commands that may selectively remove unprotected restraints on ANOTHER player while shielding protected slots
+const SELECTIVE_REMOTE_REMOVAL_COMMANDS = new Set<string>([
+	"/release", "/totalrelease", "/unlock", "/untie", "/free",
+	"/unrestrain", "/unbind", "/releaseall", "/unlockall", "/removelocks"
+]);
 
 /**
  * Marks internal DOGS unlock/restore operations so our cheat-button blocker never blocks DOGS itself.
@@ -130,225 +150,226 @@ export function runDogsInternalAction<T>(fn: () => T): T {
 	}
 }
 
+/**
+ * Returns true if the local player currently has at least one active Devious Padlock stored.
+ */
+export function hasActiveDeviousPadlocksOnPlayer(): boolean {
+	const itemGroups = modStorage.deviousPadlock?.itemGroups;
+	if (!itemGroups) return false;
+	return Object.keys(itemGroups).length > 0;
+}
+
+/**
+ * Returns true when optional Immersive Mode is enabled and actively locking the main DOGS toggle
+ * because the player is currently wearing at least one Devious Padlock.
+ */
+export function isImmersiveLockActive(): boolean {
+	return (
+		Boolean(modStorage.deviousPadlock?.state) &&
+		Boolean(modStorage.deviousPadlock?.immersive) &&
+		hasActiveDeviousPadlocksOnPlayer()
+	);
+}
+
+/**
+ * Determines whether the given actor is allowed to edit the Member Numbers whitelist on a padlock.
+ * Restricted strictly to the lock owner on every Base Lock (and the wearer's Owner on OwnerPadlocks).
+ */
+export function canManageMemberNumbers(
+	actor: Character,
+	wearer: Character,
+	padlockOwner: number,
+	baseLock?: BasePadlock
+): boolean {
+	if (actor.MemberNumber === padlockOwner) return true;
+	if (baseLock === BasePadlock.OWNER && wearer.IsOwnedByCharacter(actor)) return true;
+	return false;
+}
+
 let goldenDogsBadgeCanvas: HTMLCanvasElement | null = null;
-let outdatedDogsBadgeCanvas: HTMLCanvasElement | null = null;
-let goldenDogsBadgeFallbackImg: HTMLImageElement | null = null;
+let redDogsBadgeCanvas: HTMLCanvasElement | null = null;
 let isBuildingGoldenDogsBadge = false;
+let isBuildingRedDogsBadge = false;
 let handledByPrimaryOverlayHook = false;
-
-const pinnedDogsBadgeTooltipUntil = new Map<number, number>();
-const lastRenderedDogsBadgeRects = new Map<number, { x: number; y: number; size: number }>();
 let hasInstalledDogsBadgeTapTracker = false;
+let tappedDogsBadgeMemberNumber: number | null = null;
+let tappedDogsBadgeUntil = 0;
 
-function getCharacterBadgeKey(C: Character): number | null {
-	if (typeof C.MemberNumber === "number" && Number.isFinite(C.MemberNumber)) {
-		return C.MemberNumber;
+const dogsBadgeHitboxes = new Map<number, { x: number; y: number; size: number; seenAt: number }>();
+
+/**
+ * Returns true if the given DOGS version string predates Experimental 1.02.
+ */
+function isOutdatedDogsVersion(version?: string): boolean {
+	if (!version || typeof version !== "string") return true;
+	const match = /experimental\s+(\d+)\.(\d+)/i.exec(version.trim());
+	if (!match) return true;
+	const major = Number.parseInt(match[1], 10);
+	const minor = Number.parseInt(match[2], 10);
+	if (!Number.isFinite(major) || !Number.isFinite(minor)) return true;
+	return major < 1 || (major === 1 && minor < 2);
+}
+
+/**
+ * Generates and caches a matte-gold (current) or matte-red (outdated) Devious Padlock badge
+ * for chatroom overlays with zero per-frame filter overhead.
+ */
+function getTintedDogsRoomBadge(variant: "gold" | "red"): HTMLCanvasElement | null {
+	if (variant === "gold") {
+		if (goldenDogsBadgeCanvas) return goldenDogsBadgeCanvas;
+		if (isBuildingGoldenDogsBadge) return null;
+		isBuildingGoldenDogsBadge = true;
+	} else {
+		if (redDogsBadgeCanvas) return redDogsBadgeCanvas;
+		if (isBuildingRedDogsBadge) return null;
+		isBuildingRedDogsBadge = true;
 	}
-	return C.IsPlayer?.() ? -1 : null;
+
+	const img = new Image();
+	img.crossOrigin = "anonymous";
+	img.onload = () => {
+		try {
+			const size = 64;
+			const pad = 6;
+			const drawSize = size - pad * 2;
+
+			const tmp = document.createElement("canvas");
+			tmp.width = size;
+			tmp.height = size;
+			const tmpCtx = tmp.getContext("2d");
+			if (!tmpCtx) return;
+
+			tmpCtx.filter = "grayscale(1) contrast(1.08) brightness(1.08)";
+			tmpCtx.drawImage(img, pad, pad, drawSize, drawSize);
+			tmpCtx.filter = "none";
+
+			const grad = tmpCtx.createLinearGradient(0, pad, size, size - pad);
+			if (variant === "gold") {
+				grad.addColorStop(0, "#ebd79b");
+				grad.addColorStop(0.5, "#c9a354");
+				grad.addColorStop(1, "#987431");
+			} else {
+				grad.addColorStop(0, "#f2a3a3");
+				grad.addColorStop(0.5, "#cc4b4b");
+				grad.addColorStop(1, "#8c2222");
+			}
+
+			tmpCtx.globalCompositeOperation = "source-atop";
+			tmpCtx.globalAlpha = 0.54;
+			tmpCtx.fillStyle = grad;
+			tmpCtx.fillRect(0, 0, size, size);
+
+			tmpCtx.globalCompositeOperation = "color";
+			tmpCtx.globalAlpha = 0.92;
+			tmpCtx.fillStyle = grad;
+			tmpCtx.fillRect(0, 0, size, size);
+
+			tmpCtx.globalCompositeOperation = "destination-in";
+			tmpCtx.globalAlpha = 1;
+			tmpCtx.drawImage(img, pad, pad, drawSize, drawSize);
+
+			const finalCanvas = document.createElement("canvas");
+			finalCanvas.width = size;
+			finalCanvas.height = size;
+			const finalCtx = finalCanvas.getContext("2d");
+			if (!finalCtx) return;
+
+			finalCtx.save();
+			finalCtx.shadowColor = "rgba(0, 0, 0, 0.72)";
+			finalCtx.shadowBlur = 4;
+			finalCtx.shadowOffsetX = 0;
+			finalCtx.shadowOffsetY = 1;
+			finalCtx.drawImage(tmp, 0, 0);
+			finalCtx.restore();
+
+			if (variant === "gold") {
+				goldenDogsBadgeCanvas = finalCanvas;
+			} else {
+				redDogsBadgeCanvas = finalCanvas;
+			}
+		} catch (error) {
+			logger.warn(`Failed to build ${variant} DOGS room badge:`, error);
+		}
+	};
+	img.onerror = () => {
+		if (variant === "gold") isBuildingGoldenDogsBadge = false;
+		else isBuildingRedDogsBadge = false;
+	};
+	img.src = deviousPadlockImage;
+	return null;
 }
 
 function installDogsBadgeTapTracker(): void {
 	if (hasInstalledDogsBadgeTapTracker) return;
 	hasInstalledDogsBadgeTapTracker = true;
 
-	// Capture pointer/mouse taps on the golden badge so touch/tablet users can view
-	// the version tooltip for 3.5s without accidentally opening the character dialog.
-	const handleBadgeTap = (event: Event) => {
-		if (CurrentScreen !== "ChatRoom" || !ServerPlayerIsInChatRoom()) return;
-		if (modStorage?.misc?.showRoomIndicator === false) return;
-		const hideIconState = (window as unknown as { ChatRoomHideIconState?: number }).ChatRoomHideIconState;
-		if (typeof hideIconState === "number" && hideIconState !== 0) return;
-		if (typeof MouseIn !== "function") return;
+	window.addEventListener("pointerdown", () => {
+		const now = Date.now();
+		let hitMemberNumber: number | null = null;
 
-		for (const [memberKey, rect] of lastRenderedDogsBadgeRects.entries()) {
-			if (MouseIn(rect.x, rect.y, rect.size, rect.size)) {
-				pinnedDogsBadgeTooltipUntil.set(memberKey, Date.now() + 3500);
-				event.preventDefault();
-				event.stopPropagation();
-				if (typeof (event as Event & { stopImmediatePropagation?: () => void }).stopImmediatePropagation === "function") {
-					(event as Event & { stopImmediatePropagation: () => void }).stopImmediatePropagation();
-				}
-				return;
+		for (const [memberNum, box] of dogsBadgeHitboxes.entries()) {
+			if (now - box.seenAt > 1500) {
+				dogsBadgeHitboxes.delete(memberNum);
+				continue;
+			}
+			if (typeof MouseIn === "function" && MouseIn(box.x, box.y, box.size, box.size)) {
+				hitMemberNumber = memberNum;
+				break;
 			}
 		}
-	};
 
-	window.addEventListener("pointerdown", handleBadgeTap, true);
-	window.addEventListener("mousedown", handleBadgeTap, true);
-	window.addEventListener("click", handleBadgeTap, true);
-}
-
-function renderTintedDogsBadgeCanvas(
-	img: HTMLImageElement,
-	stops: [string, string, string]
-): HTMLCanvasElement | null {
-	const size = 64;
-	const pad = 6;
-	const drawSize = size - pad * 2;
-
-	const tmp = document.createElement("canvas");
-	tmp.width = size;
-	tmp.height = size;
-	const tmpCtx = tmp.getContext("2d");
-	if (!tmpCtx) return null;
-
-	// Base grayscale silhouette preserving all original shading and keyhole details
-	tmpCtx.filter = "grayscale(1) contrast(1.08) brightness(1.08)";
-	tmpCtx.drawImage(img, pad, pad, drawSize, drawSize);
-	tmpCtx.filter = "none";
-
-	const grad = tmpCtx.createLinearGradient(0, pad, size, size - pad);
-	grad.addColorStop(0, stops[0]);
-	grad.addColorStop(0.5, stops[1]);
-	grad.addColorStop(1, stops[2]);
-
-	// Lift shadows slightly and tint midtones/highlights into the requested palette
-	tmpCtx.globalCompositeOperation = "source-atop";
-	tmpCtx.globalAlpha = 0.52;
-	tmpCtx.fillStyle = grad;
-	tmpCtx.fillRect(0, 0, size, size);
-
-	tmpCtx.globalCompositeOperation = "color";
-	tmpCtx.globalAlpha = 0.9;
-	tmpCtx.fillStyle = grad;
-	tmpCtx.fillRect(0, 0, size, size);
-
-	// Restore exact original transparency mask
-	tmpCtx.globalCompositeOperation = "destination-in";
-	tmpCtx.globalAlpha = 1;
-	tmpCtx.drawImage(img, pad, pad, drawSize, drawSize);
-
-	// Final cached canvas with a soft dark drop-shadow for readability on light and dark rooms
-	const finalCanvas = document.createElement("canvas");
-	finalCanvas.width = size;
-	finalCanvas.height = size;
-	const finalCtx = finalCanvas.getContext("2d");
-	if (!finalCtx) return null;
-
-	finalCtx.save();
-	finalCtx.shadowColor = "rgba(0, 0, 0, 0.72)";
-	finalCtx.shadowBlur = 4;
-	finalCtx.shadowOffsetX = 0;
-	finalCtx.shadowOffsetY = 1;
-	finalCtx.drawImage(tmp, 0, 0);
-	finalCtx.restore();
-
-	return finalCanvas;
-}
-
-/**
- * Checks whether a remote player's DOGS version is older than the current Experimental 1.02 release.
- */
-function isOutdatedDogsVersion(version: unknown): boolean {
-	if (typeof version !== "string") return true;
-	const trimmed = version.trim();
-	if (!trimmed) return true;
-
-	// Legacy semantic versions like "2.3.2"
-	if (/^\d+\.\d+/.test(trimmed)) return true;
-
-	const match = /^experimental\s+(\d+)\.(\d+)/i.exec(trimmed);
-	if (!match) return true;
-
-	const major = Number.parseInt(match[1], 10);
-	const minor = Number.parseInt(match[2], 10);
-	if (major < 1) return true;
-	if (major === 1 && minor < 2) return true;
-	return false;
-}
-
-/**
- * Generates and caches both a subtle matte-gold badge (up-to-date) and a subtle crimson-red badge (outdated)
- * so chatroom rendering stays crisp and has zero per-frame filter overhead.
- */
-function getDogsRoomBadge(isOutdated: boolean): HTMLCanvasElement | HTMLImageElement | null {
-	if (isOutdated && outdatedDogsBadgeCanvas) return outdatedDogsBadgeCanvas;
-	if (!isOutdated && goldenDogsBadgeCanvas) return goldenDogsBadgeCanvas;
-	if (goldenDogsBadgeFallbackImg) return goldenDogsBadgeFallbackImg;
-	if (isBuildingGoldenDogsBadge) return null;
-	isBuildingGoldenDogsBadge = true;
-
-	const loadImage = (useCors: boolean) => {
-		const img = new Image();
-		if (useCors && !deviousPadlockImage.startsWith("data:")) {
-			img.crossOrigin = "anonymous";
-		}
-		img.onload = () => {
-			try {
-				const goldCanvas = renderTintedDogsBadgeCanvas(img, ["#ebd79b", "#c9a354", "#987431"]);
-				const redCanvas = renderTintedDogsBadgeCanvas(img, ["#f5a3a3", "#d64545", "#942222"]);
-				if (!goldCanvas || !redCanvas) {
-					goldenDogsBadgeFallbackImg = img;
-					return;
-				}
-				goldenDogsBadgeCanvas = goldCanvas;
-				outdatedDogsBadgeCanvas = redCanvas;
-			} catch (error) {
-				logger.warn("Failed to tint DOGS room badge, using base icon:", error);
-				goldenDogsBadgeFallbackImg = img;
-			}
-		};
-		img.onerror = () => {
-			if (useCors && !deviousPadlockImage.startsWith("data:")) {
-				loadImage(false);
+		if (hitMemberNumber !== null) {
+			if (tappedDogsBadgeMemberNumber === hitMemberNumber && now < tappedDogsBadgeUntil) {
+				tappedDogsBadgeMemberNumber = null;
+				tappedDogsBadgeUntil = 0;
 			} else {
-				isBuildingGoldenDogsBadge = false;
+				tappedDogsBadgeMemberNumber = hitMemberNumber;
+				tappedDogsBadgeUntil = now + 4000;
 			}
-		};
-		img.src = deviousPadlockImage;
-	};
-
-	loadImage(true);
-	return null;
+		} else {
+			tappedDogsBadgeMemberNumber = null;
+			tappedDogsBadgeUntil = 0;
+		}
+	}, true);
 }
 
-/**
- * Draws a subtle golden Devious Padlock indicator (or crimson-red for outdated DOGS versions)
- * below the top-left BCX icon slot for any player running DOGS.
- */
 function drawDogsRoomIndicator(C: Character, CharX: number, CharY: number, Zoom: number): void {
-	if (!C || typeof C.IsPlayer !== "function" || modStorage?.misc?.showRoomIndicator === false) return;
+	if (!C || modStorage?.misc?.showRoomIndicator === false) return;
 	const hideIconState = (window as unknown as { ChatRoomHideIconState?: number }).ChatRoomHideIconState;
 	if (typeof hideIconState === "number" && hideIconState !== 0) return;
 
 	const dogsData = C.IsPlayer() ? modStorage : C.DOGS;
 	if (!dogsData) return;
 
-	const rawVersion = C.IsPlayer()
+	const versionText = C.IsPlayer()
 		? (MOD_DATA.version || modStorage.version || "Active")
-		: dogsData.version;
-	const isOutdated = !C.IsPlayer() && isOutdatedDogsVersion(rawVersion);
+		: (dogsData.version || "Active");
+	const outdated = !C.IsPlayer() && isOutdatedDogsVersion(dogsData.version);
 
-	const badge = getDogsRoomBadge(isOutdated);
+	const badge = getTintedDogsRoomBadge(outdated ? "red" : "gold");
 	if (!badge) return;
 
-	const iconSize = 40 * Zoom;
-	const iconX = CharX + 114 * Zoom;
-	const iconY = CharY + 66 * Zoom;
+	const iconSize = 38 * Zoom;
+	const iconX = CharX + 116 * Zoom;
+	const iconY = CharY + 72 * Zoom;
 
-	const badgeKey = getCharacterBadgeKey(C);
-	if (badgeKey !== null) {
-		lastRenderedDogsBadgeRects.set(badgeKey, { x: iconX, y: iconY, size: iconSize });
+	if (typeof C.MemberNumber === "number") {
+		dogsBadgeHitboxes.set(C.MemberNumber, { x: iconX, y: iconY, size: iconSize, seenAt: Date.now() });
 	}
 
 	const isHovered = typeof MouseIn === "function" && MouseIn(iconX, iconY, iconSize, iconSize);
-	const pinnedUntil = badgeKey !== null ? (pinnedDogsBadgeTooltipUntil.get(badgeKey) ?? 0) : 0;
-	const isPinned = pinnedUntil > Date.now();
-	if (!isPinned && pinnedUntil !== 0 && badgeKey !== null) {
-		pinnedDogsBadgeTooltipUntil.delete(badgeKey);
-	}
-	const showTooltip = isHovered || isPinned;
+	const isTapped =
+		typeof C.MemberNumber === "number" &&
+		tappedDogsBadgeMemberNumber === C.MemberNumber &&
+		Date.now() < tappedDogsBadgeUntil;
 
 	MainCanvas.save();
-	MainCanvas.globalAlpha = showTooltip ? 1.0 : 0.84;
+	MainCanvas.globalAlpha = (isHovered || isTapped) ? 1.0 : 0.84;
 	MainCanvas.drawImage(badge, iconX, iconY, iconSize, iconSize);
 	MainCanvas.restore();
 
-	if (showTooltip) {
-		const versionText = typeof rawVersion === "string" && rawVersion.trim() !== "" ? rawVersion : "Unknown";
-		const label = isOutdated
-			? `DOGS • ${versionText} (outdated)`
-			: `DOGS • ${versionText}`;
+	if (isHovered || isTapped) {
+		const label = outdated ? `DOGS • ${versionText} (outdated)` : `DOGS • ${versionText}`;
 
 		MainCanvas.save();
 		const fontSize = Math.max(13, Math.round(18 * Zoom));
@@ -360,8 +381,8 @@ function drawDogsRoomIndicator(C: Character, CharX: number, CharY: number, Zoom:
 		const boxX = Math.max(8, Math.min(2000 - boxWidth - 8, iconX + iconSize / 2 - boxWidth / 2));
 		const boxY = Math.max(8, iconY - boxHeight - 6);
 
-		MainCanvas.fillStyle = isOutdated ? "rgba(28, 12, 12, 0.90)" : "rgba(18, 16, 14, 0.88)";
-		MainCanvas.strokeStyle = isOutdated ? "rgba(220, 76, 76, 0.9)" : "rgba(212, 175, 95, 0.85)";
+		MainCanvas.fillStyle = "rgba(18, 16, 14, 0.88)";
+		MainCanvas.strokeStyle = outdated ? "rgba(220, 82, 82, 0.9)" : "rgba(212, 175, 95, 0.85)";
 		MainCanvas.lineWidth = 1.5;
 		const radius = 6;
 		MainCanvas.beginPath();
@@ -378,12 +399,34 @@ function drawDogsRoomIndicator(C: Character, CharX: number, CharY: number, Zoom:
 		MainCanvas.fill();
 		MainCanvas.stroke();
 
-		MainCanvas.fillStyle = isOutdated ? "#fecaca" : "#f2dfb0";
+		MainCanvas.fillStyle = outdated ? "#fecaca" : "#f2dfb0";
 		MainCanvas.textAlign = "center";
 		MainCanvas.textBaseline = "middle";
 		MainCanvas.fillText(label, boxX + boxWidth / 2, boxY + boxHeight / 2 + 1);
 		MainCanvas.restore();
 	}
+}
+
+function canBypassBaseLockRestrictionForItem(
+	item: Item | undefined,
+	lockType: "owner" | "lover"
+): boolean {
+	if (!item || !CurrentCharacter) return false;
+	const target = CurrentCharacter;
+	if (!target.IsPlayer() && !target.DOGS) return false;
+	const groupName = item.Asset?.Group?.Name as AssetGroupItemName | undefined;
+	if (!groupName) return false;
+	if (!isDeviousLock(item, target)) return false;
+
+	const settings = getPadlockSettings(target, groupName);
+	if (!settings) return false;
+
+	const expectedBaseLock = lockType === "owner" ? BasePadlock.OWNER : BasePadlock.LOVERS;
+	if (item.Property?.LockedBy !== expectedBaseLock && settings.baseLock !== expectedBaseLock) {
+		return false;
+	}
+
+	return hasKeyToPadlock(groupName, Player, target);
 }
 
 function isGroupProtectedFromCheatButtons(
@@ -401,6 +444,44 @@ function isGroupProtectedFromCheatButtons(
 	const settings = getPadlockSettings(target, groupName);
 	if (!settings?.preventCheatButtons) return false;
 	return !hasKeyToPadlock(groupName, Player, target);
+}
+
+function isGroupProtectedFromCheatCommands(
+	groupName: AssetGroupItemName | undefined,
+	target: Character = Player
+): boolean {
+	if (!groupName || !target) return false;
+	if (target.IsPlayer()) {
+		if (!modStorage.deviousPadlock?.state || deviousPadlockTriggerCooldown.state) return false;
+		if (!modStorage.deviousPadlock.itemGroups?.[groupName]) return false;
+	} else {
+		if (!target.DOGS?.deviousPadlock?.state) return false;
+		if (!target.DOGS.deviousPadlock.itemGroups?.[groupName]) return false;
+	}
+	const settings = getPadlockSettings(target, groupName);
+	if (!settings?.preventCheatCommands) return false;
+	if (target.IsPlayer()) return true;
+	return !hasKeyToPadlock(groupName, Player, target);
+}
+
+/**
+ * Returns true when a specific slot must be protected right now — either because
+ * preventCheatButtons is enabled on that slot, or because a cheat command is currently
+ * executing against a target whose slot has preventCheatCommands enabled.
+ */
+function isGroupProtectedNow(
+	groupName: AssetGroupItemName | undefined,
+	target: Character = Player
+): boolean {
+	if (isGroupProtectedFromCheatButtons(groupName, target)) return true;
+	if (
+		Date.now() < activeCheatCommandUntil &&
+		(activeCheatCommandTargetNumber === null || target.MemberNumber === activeCheatCommandTargetNumber) &&
+		isGroupProtectedFromCheatCommands(groupName, target)
+	) {
+		return true;
+	}
+	return false;
 }
 
 function hasPreventCheatButtonsActive(target: Character = Player): boolean {
@@ -427,6 +508,293 @@ function hasPreventCheatButtonsActive(target: Character = Player): boolean {
 	return false;
 }
 
+function hasAnyProtectedSlotNow(target: Character = Player): boolean {
+	if (!target) return false;
+	const itemGroups = target.IsPlayer()
+		? modStorage.deviousPadlock?.itemGroups
+		: target.DOGS?.deviousPadlock?.itemGroups;
+	if (!itemGroups) return false;
+	for (const rawGroup of Object.keys(itemGroups)) {
+		if (isGroupProtectedNow(rawGroup as AssetGroupItemName, target)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+function hasUnprotectedWornRestraintsOrLocks(target: Character): boolean {
+	if (!target || !Array.isArray(target.Appearance)) return false;
+	for (const item of target.Appearance) {
+		const group = item?.Asset?.Group;
+		const groupName = group?.Name as AssetGroupItemName | undefined;
+		if (!groupName || !group.IsItem()) continue;
+		const isRestraintOrLocked =
+			Boolean(item.Property?.LockedBy) ||
+			Boolean(item.Asset?.IsRestraint);
+		if (!isRestraintOrLocked) continue;
+		if (
+			!isGroupProtectedFromCheatCommands(groupName, target) &&
+			!isGroupProtectedFromCheatButtons(groupName, target)
+		) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
+ * Safely clones a Bondage Club appearance item while preserving the exact `Asset`
+ * reference required by CommonDrawAppearanceBuild (`item.Asset === Layer.Asset`).
+ */
+function cloneAppearanceItem(item: Item): Item {
+	const canonicalAsset =
+		item.Asset?.Group?.Name && item.Asset?.Name
+			? (AssetGet(item.Asset.Group.Family, item.Asset.Group.Name, item.Asset.Name) ?? item.Asset)
+			: item.Asset;
+	const copy: Item = {
+		...item,
+		Asset: canonicalAsset
+	};
+	if (item.Color !== undefined) copy.Color = cloneDeep(item.Color);
+	if (item.Property !== undefined) copy.Property = cloneDeep(item.Property);
+	if (item.Craft !== undefined) copy.Craft = cloneDeep(item.Craft);
+	return copy;
+}
+
+function refreshProtectedItemsCache(target: Character | null | undefined): void {
+	if (!target || typeof target.MemberNumber !== "number" || !Array.isArray(target.Appearance)) return;
+	const itemGroups = target.IsPlayer()
+		? modStorage.deviousPadlock?.itemGroups
+		: target.DOGS?.deviousPadlock?.itemGroups;
+	if (!itemGroups) {
+		lastKnownProtectedItems.delete(target.MemberNumber);
+		return;
+	}
+
+	let charCache = lastKnownProtectedItems.get(target.MemberNumber);
+	if (!charCache) {
+		charCache = new Map<AssetGroupItemName, Item>();
+		lastKnownProtectedItems.set(target.MemberNumber, charCache);
+	}
+
+	const activeGroups = new Set<AssetGroupItemName>();
+	for (const rawGroup of Object.keys(itemGroups)) {
+		const groupName = rawGroup as AssetGroupItemName;
+		const settings = getPadlockSettings(target, groupName);
+		if (!settings || (!settings.preventCheatButtons && !settings.preventCheatCommands)) continue;
+		activeGroups.add(groupName);
+		const currentItem = InventoryGet(target, groupName);
+		if (
+			currentItem &&
+			currentItem.Asset?.Name === settings.item.name &&
+			Boolean(currentItem.Property?.LockedBy)
+		) {
+			charCache.set(groupName, cloneAppearanceItem(currentItem));
+		}
+	}
+
+	for (const cachedGroup of [...charCache.keys()]) {
+		if (!activeGroups.has(cachedGroup)) {
+			charCache.delete(cachedGroup);
+		}
+	}
+}
+
+function snapshotProtectedItems(target: Character): Map<AssetGroupItemName, Item> {
+	const snapshots = new Map<AssetGroupItemName, Item>();
+	if (!target || !Array.isArray(target.Appearance)) return snapshots;
+	const itemGroups = target.IsPlayer()
+		? modStorage.deviousPadlock?.itemGroups
+		: target.DOGS?.deviousPadlock?.itemGroups;
+	if (!itemGroups) return snapshots;
+
+	for (const rawGroup of Object.keys(itemGroups)) {
+		const groupName = rawGroup as AssetGroupItemName;
+		if (!isGroupProtectedNow(groupName, target)) continue;
+		const settings = getPadlockSettings(target, groupName);
+		const currentItem = InventoryGet(target, groupName);
+		if (
+			currentItem &&
+			(!settings || currentItem.Asset?.Name === settings.item.name) &&
+			Boolean(currentItem.Property?.LockedBy)
+		) {
+			snapshots.set(groupName, cloneAppearanceItem(currentItem));
+		}
+	}
+	return snapshots;
+}
+
+function getProtectedItemBackup(
+	target: Character,
+	groupName: AssetGroupItemName,
+	extraSnapshots?: Map<AssetGroupItemName, Item>
+): Item | null {
+	const fromExtra = extraSnapshots?.get(groupName);
+	if (fromExtra) return cloneAppearanceItem(fromExtra);
+
+	if (typeof target.MemberNumber === "number") {
+		const fromActive = activeProtectedSnapshots.get(target.MemberNumber)?.get(groupName);
+		if (fromActive) return cloneAppearanceItem(fromActive);
+
+		const fromCache = lastKnownProtectedItems.get(target.MemberNumber)?.get(groupName);
+		if (fromCache) return cloneAppearanceItem(fromCache);
+	}
+
+	const settings = getPadlockSettings(target, groupName);
+	const currentItem = InventoryGet(target, groupName);
+	if (
+		currentItem &&
+		settings &&
+		currentItem.Asset?.Name === settings.item.name &&
+		Boolean(currentItem.Property?.LockedBy)
+	) {
+		return cloneAppearanceItem(currentItem);
+	}
+
+	if (target.IsPlayer() && settings) {
+		const rebuilt = buildRestoredItem(groupName, settings.item);
+		if (rebuilt) {
+			ensureValidatedDeviousLock(rebuilt, groupName, settings.owner, settings.baseLock);
+			return rebuilt;
+		}
+	}
+
+	return null;
+}
+
+/**
+ * Selectively restores ONLY protected slots on target.Appearance while leaving all unprotected
+ * slots (e.g. items without preventCheatButtons/preventCheatCommands) untouched.
+ */
+function restoreProtectedSlotsOnCharacter(
+	target: Character,
+	extraSnapshots?: Map<AssetGroupItemName, Item>
+): { tampered: boolean; unrestorable: boolean } {
+	if (!target || !Array.isArray(target.Appearance)) {
+		return { tampered: false, unrestorable: false };
+	}
+	const itemGroups = target.IsPlayer()
+		? modStorage.deviousPadlock?.itemGroups
+		: target.DOGS?.deviousPadlock?.itemGroups;
+	if (!itemGroups) return { tampered: false, unrestorable: false };
+
+	let restoredAny = false;
+	let unrestorable = false;
+
+	for (const rawGroup of Object.keys(itemGroups)) {
+		const groupName = rawGroup as AssetGroupItemName;
+		if (!isGroupProtectedNow(groupName, target)) continue;
+		const settings = getPadlockSettings(target, groupName);
+		if (!settings) continue;
+
+		const currentItem = InventoryGet(target, groupName);
+		const isIntact =
+			currentItem != null &&
+			currentItem.Asset?.Name === settings.item.name &&
+			Boolean(currentItem.Property?.LockedBy);
+
+		if (!isIntact) {
+			const backup = getProtectedItemBackup(target, groupName, extraSnapshots);
+			if (backup) {
+				for (let i = target.Appearance.length - 1; i >= 0; i--) {
+					if (target.Appearance[i]?.Asset?.Group?.Name === groupName) {
+						target.Appearance.splice(i, 1);
+					}
+				}
+				target.Appearance.push(backup);
+				restoredAny = true;
+			} else {
+				unrestorable = true;
+			}
+		}
+	}
+
+	if (restoredAny) {
+		runDogsInternalAction(() => CharacterRefresh(target, false));
+	}
+
+	return { tampered: restoredAny || unrestorable, unrestorable };
+}
+
+/**
+ * Selectively patches an appearance bundle so protected slots remain locked while
+ * changes to unprotected slots are allowed through.
+ */
+function sanitizeBundleForProtectedSlots(
+	target: Character,
+	bundle: Array<{ Group?: string; Name?: string; Property?: ItemPropertiesMinimized }>
+): { tampered: boolean; unrestorable: boolean } {
+	const itemGroups = target.IsPlayer()
+		? modStorage.deviousPadlock?.itemGroups
+		: target.DOGS?.deviousPadlock?.itemGroups;
+	if (!itemGroups) return { tampered: false, unrestorable: false };
+
+	let restoredAny = false;
+	let unrestorable = false;
+
+	for (const rawGroup of Object.keys(itemGroups)) {
+		const groupName = rawGroup as AssetGroupItemName;
+		if (!isGroupProtectedNow(groupName, target)) continue;
+		const settings = getPadlockSettings(target, groupName);
+		if (!settings) continue;
+
+		const bundledItem = bundle.find((entry) => entry?.Group === groupName);
+		const isIntact =
+			bundledItem != null &&
+			bundledItem.Name === settings.item.name &&
+			Boolean(bundledItem.Property?.LockedBy);
+
+		if (!isIntact) {
+			const backup = getProtectedItemBackup(target, groupName);
+			if (backup) {
+				const packed = ServerAppearanceBundle([backup])[0];
+				if (packed) {
+					for (let i = bundle.length - 1; i >= 0; i--) {
+						if (bundle[i]?.Group === groupName) {
+							bundle.splice(i, 1);
+						}
+					}
+					bundle.push(packed as { Group?: string; Name?: string; Property?: ItemPropertiesMinimized });
+					restoredAny = true;
+					continue;
+				}
+			}
+			unrestorable = true;
+		}
+	}
+
+	return { tampered: restoredAny || unrestorable, unrestorable };
+}
+
+function hasPreventCheatCommandsActive(target: Character = Player, actor: Character = Player): boolean {
+	if (!target) return false;
+	if (target.IsPlayer()) {
+		if (!modStorage.deviousPadlock?.state || deviousPadlockTriggerCooldown.state) return false;
+		const itemGroups = modStorage.deviousPadlock.itemGroups;
+		if (!itemGroups) return false;
+		for (const rawGroup of Object.keys(itemGroups)) {
+			const groupName = rawGroup as AssetGroupItemName;
+			if (getPadlockSettings(Player, groupName)?.preventCheatCommands) {
+				return true;
+			}
+		}
+		return false;
+	}
+	if (!target.DOGS?.deviousPadlock?.state) return false;
+	const remoteGroups = target.DOGS.deviousPadlock.itemGroups;
+	if (!remoteGroups) return false;
+	for (const rawGroup of Object.keys(remoteGroups)) {
+		const groupName = rawGroup as AssetGroupItemName;
+		if (
+			getPadlockSettings(target, groupName)?.preventCheatCommands &&
+			!hasKeyToPadlock(groupName, actor, target)
+		) {
+			return true;
+		}
+	}
+	return false;
+}
+
 function isExternalBypassContext(): boolean {
 	return (
 		dogsInternalActionDepth === 0 &&
@@ -435,22 +803,137 @@ function isExternalBypassContext(): boolean {
 	);
 }
 
-function notifyCheatBypassAttempt(actionLabel: string, target: Character = Player): void {
+const CHEAT_BYPASS_TAUNTS_OTHER = [
+	(actor: string, victim: string) => `${actor} tried to hack ${victim}'s devious padlock — nice try, cheater, better luck next time!`,
+	(actor: string, victim: string) => `${actor} tried to break open ${victim}'s devious padlock, but it just laughed in their face. Pathetic.`,
+	(actor: string, victim: string) => `${actor} tried to force ${victim}'s devious padlock open — did you really think cheap cheats would work here?`,
+	(actor: string, victim: string) => `${actor} tried to tamper with ${victim}'s devious padlock — hands off, cheater! No key, no mercy.`,
+	(actor: string, victim: string) => `${actor} tried to cheat ${victim}'s devious padlock off, only to fail miserably. Keep dreaming.`,
+	(actor: string, victim: string) => `${actor} tried to pick ${victim}'s devious padlock with dirty tricks — denied! Stay mad.`
+] as const;
+
+const CHEAT_BYPASS_TAUNTS_SELF = [
+	(actor: string) => `${actor} tried to hack their own devious padlock — nice try, cheater, you're not going anywhere!`,
+	(actor: string) => `${actor} tried to break open their devious padlock, but it snapped shut even tighter. Pathetic.`,
+	(actor: string) => `${actor} tried to cheat their way out of a devious padlock — did you really think it would be that easy?`,
+	(actor: string) => `${actor} tried to tamper with their devious padlock — denied! Be a good captive and stay locked.`,
+	(actor: string) => `${actor} tried to force their devious padlock open with dirty tricks, only to fail miserably.`
+] as const;
+
+const CHEAT_COMMAND_TAUNTS = [
+	(actor: string, cmd: string) => `${actor} tried to cheat their way out with ${cmd} — nice try, you're staying right where you belong!`,
+	(actor: string, cmd: string) => `${actor} tried to hack the devious padlock using ${cmd}, only to get mocked by the lock. Pathetic.`,
+	(actor: string, cmd: string) => `${actor} tried using ${cmd} to escape a devious padlock — did you really think cheap tricks would save you?`,
+	(actor: string, cmd: string) => `${actor} tried to sneak out with ${cmd} — denied! No key, no escape.`,
+	(actor: string, cmd: string) => `${actor} tried to cheat with ${cmd}, but the devious padlock laughed in their face.`
+] as const;
+
+function pickRandomTaunt<T>(taunts: readonly T[]): T {
+	return taunts[Math.floor(Math.random() * taunts.length)];
+}
+
+function notifyCheatBypassAttempt(_actionLabel: string, target: Character = Player): void {
 	const now = Date.now();
 	// Throttle notifications so rapid clicks or batch mod loops never trigger ErrorRateLimited
 	if (now - lastCheatBypassNoticeTime < 4000) return;
 	lastCheatBypassNoticeTime = now;
 	if (ServerPlayerIsInChatRoom()) {
+		const actor = getNickname(Player);
 		if (target.IsPlayer()) {
-			messagesManager.sendAction(
-				`${getNickname(Player)} tried to bypass a devious padlock (${actionLabel})`
-			);
+			messagesManager.sendAction(pickRandomTaunt(CHEAT_BYPASS_TAUNTS_SELF)(actor));
 		} else {
-			messagesManager.sendAction(
-				`${getNickname(Player)} tried to bypass ${getNickname(target)}'s devious padlock (${actionLabel})`
-			);
+			messagesManager.sendAction(pickRandomTaunt(CHEAT_BYPASS_TAUNTS_OTHER)(actor, getNickname(target)));
 		}
 	}
+}
+
+function resolveCommandTargetCharacter(commandArgs: string[]): Character | null {
+	if (!Array.isArray(ChatRoomCharacter) || commandArgs.length === 0) return null;
+	const firstArg = commandArgs[0]?.trim();
+	if (!firstArg) return null;
+
+	if (/^\d+$/.test(firstArg)) {
+		const num = Number.parseInt(firstArg, 10);
+		const byNumber = ChatRoomCharacter.find((c) => c.MemberNumber === num);
+		if (byNumber) return byNumber;
+	}
+
+	const lowerArg = firstArg.toLowerCase();
+	const byName = ChatRoomCharacter.find((c) => {
+		const nick = getNickname(c)?.toLowerCase();
+		const name = c.Name?.toLowerCase();
+		return nick === lowerArg || name === lowerArg;
+	});
+	return byName ?? null;
+}
+
+function checkAndBlockCheatCommand(rawMessage: unknown): boolean {
+	if (typeof rawMessage !== "string") return false;
+
+	const trimmed = rawMessage.trim();
+	if (!trimmed.startsWith("/")) return false;
+
+	const parts = trimmed.split(/\s+/);
+	const commandWord = parts[0].toLowerCase();
+	if (!KNOWN_CHEAT_COMMANDS.includes(commandWord)) return false;
+
+	// Room-leave / teleport commands affect escaping the entire room
+	if (ROOM_LEAVE_CHEAT_COMMANDS.has(commandWord)) {
+		if (!hasPreventCheatCommandsActive(Player, Player)) return false;
+		const now = Date.now();
+		if (now - lastCheatBypassNoticeTime >= 1500) {
+			lastCheatBypassNoticeTime = now;
+			if (ServerPlayerIsInChatRoom()) {
+				messagesManager.sendAction(pickRandomTaunt(CHEAT_COMMAND_TAUNTS)(getNickname(Player), commandWord));
+			}
+		}
+		return true;
+	}
+
+	const explicitTarget = resolveCommandTargetCharacter(parts.slice(1));
+	const target: Character = explicitTarget ?? Player;
+
+	// If the local player is bound/helpless and wears a lock with preventCheatCommands, block them from cheating others too
+	if (!target.IsPlayer() && !Player.CanInteract() && hasPreventCheatCommandsActive(Player, Player)) {
+		const now = Date.now();
+		if (now - lastCheatBypassNoticeTime >= 1500) {
+			lastCheatBypassNoticeTime = now;
+			if (ServerPlayerIsInChatRoom()) {
+				messagesManager.sendAction(pickRandomTaunt(CHEAT_COMMAND_TAUNTS)(getNickname(Player), commandWord));
+			}
+		}
+		return true;
+	}
+
+	if (!hasPreventCheatCommandsActive(target, Player)) {
+		return false;
+	}
+
+	// Only allow selective per-slot shielding for explicit removal commands targeting ANOTHER player
+	// who also wears unprotected restraints; ALWAYS block self-commands (like /wardrobe, /release, etc.) outright!
+	if (
+		!target.IsPlayer() &&
+		SELECTIVE_REMOTE_REMOVAL_COMMANDS.has(commandWord) &&
+		hasUnprotectedWornRestraintsOrLocks(target)
+	) {
+		refreshProtectedItemsCache(target);
+		activeCheatCommandUntil = Date.now() + 2500;
+		activeCheatCommandTargetNumber = typeof target.MemberNumber === "number" ? target.MemberNumber : null;
+		return false;
+	}
+
+	const now = Date.now();
+	if (now - lastCheatBypassNoticeTime >= 1500) {
+		lastCheatBypassNoticeTime = now;
+		if (ServerPlayerIsInChatRoom()) {
+			if (target.IsPlayer()) {
+				messagesManager.sendAction(pickRandomTaunt(CHEAT_COMMAND_TAUNTS)(getNickname(Player), commandWord));
+			} else {
+				messagesManager.sendAction(pickRandomTaunt(CHEAT_BYPASS_TAUNTS_OTHER)(getNickname(Player), getNickname(target)));
+			}
+		}
+	}
+	return true;
 }
 
 function resolveCharacterFromUpdatePayload(data: Record<string, unknown>): Character | null {
@@ -542,6 +1025,25 @@ function installTrustedClickTracker(): void {
 	window.addEventListener("pointerdown", markTrustedInteraction, true);
 	window.addEventListener("mousedown", markTrustedInteraction, true);
 	window.addEventListener("click", markTrustedInteraction, true);
+}
+
+/**
+ * Capture-phase Enter guard on #InputChat so cheat mods that intercept keydown before
+ * ChatRoomSendChat/CommandExecute cannot sneak commands like /wardrobe or /leave past DOGS.
+ */
+function installCheatCommandKeyGuard(): void {
+	if (hasInstalledCheatCommandKeyGuard) return;
+	hasInstalledCheatCommandKeyGuard = true;
+	window.addEventListener("keydown", (event: KeyboardEvent) => {
+		if (event.key !== "Enter" || event.shiftKey) return;
+		const activeEl = document.activeElement as (HTMLInputElement | HTMLTextAreaElement | null);
+		if (!activeEl || activeEl.id !== "InputChat") return;
+		if (checkAndBlockCheatCommand(activeEl.value)) {
+			event.preventDefault();
+			event.stopImmediatePropagation();
+			activeEl.value = "";
+		}
+	}, true);
 }
 
 function scheduleAppearancePush(delayMs = 800): void {
@@ -925,6 +1427,7 @@ export function registerDeviousPadlockInModStorage(group: AssetGroupItemName, ow
 		item: getSavedItemData(currentItem),
 		owner: ownerId,
 		lockTag: HONEST_LOCK_MARKER,
+		lockedAt: new Date().toISOString()
 	};
 	const lockedBy = currentItem?.Property?.LockedBy;
 	if (lockedBy && lockedBy !== BasePadlock.EXCLUSIVE && Object.values(BasePadlock).includes(lockedBy as BasePadlock)) {
@@ -1253,7 +1756,8 @@ export function getPadlockSettings(target: Character, groupName: AssetGroupItemN
 				...getSyncConfigOfItemGroup(target, groupName),
 				item: entry.item,
 				owner: entry.owner,
-				lockTag: entry.lockTag
+				lockTag: entry.lockTag,
+				lockedAt: entry.lockedAt
 			};
 		}
 		return entry;
@@ -1265,7 +1769,8 @@ export function getPadlockSettings(target: Character, groupName: AssetGroupItemN
 			...getSyncConfigOfItemGroup(target, groupName),
 			item: remoteEntry.item,
 			owner: remoteEntry.owner,
-			lockTag: remoteEntry.lockTag
+			lockTag: remoteEntry.lockTag,
+			lockedAt: remoteEntry.lockedAt
 		};
 	}
 	return remoteEntry;
@@ -1319,9 +1824,6 @@ export async function validatePadlockSettingsUpdate(from: Character, settings: D
 	if (settings.minimumRole !== undefined && canSetKeyHolderMinimumRole(from, Player, settings.minimumRole)) {
 		data.minimumRole = settings.minimumRole;
 	}
-	if (settings.memberNumbers !== undefined) {
-		data.memberNumbers = sanitizeMemberNumbers(settings.memberNumbers);
-	}
 	if (settings.unlockTime !== undefined) {
 		data.unlockTime = settings.unlockTime.trim();
 	}
@@ -1352,16 +1854,20 @@ export async function validatePadlockSettingsUpdate(from: Character, settings: D
 	if (data.baseLock !== undefined || data.minimumRole !== undefined) {
 		data.minimumRole = basePadlockMinimumRole(baseLock, data.minimumRole ?? currentPadlockSettings.minimumRole);
 	}
-	if (baseLock !== BasePadlock.EXCLUSIVE && (data.baseLock !== undefined || settings.memberNumbers !== undefined)) {
-		data.memberNumbers = [];
+	// Member Numbers are now allowed on ALL Base Locks, but only the lock owner (or wearer's Owner on OwnerPadlock) may modify them.
+	if (
+		settings.memberNumbers !== undefined &&
+		canManageMemberNumbers(from, Player, padlockOwner, baseLock)
+	) {
+		data.memberNumbers = sanitizeMemberNumbers(settings.memberNumbers);
 	}
 	return { valid: true, data };
 }
 
 async function buildValidatedSyncConfig(
 	validated: DeviousPadlockUpdateData
-): Promise<Omit<DeviousPadlockSettings, "item" | "owner" | "lockTag">> {
-	const syncConfig: Omit<DeviousPadlockSettings, "item" | "owner" | "lockTag"> = {};
+): Promise<SyncablePadlockConfig> {
+	const syncConfig: SyncablePadlockConfig = {};
 	if (validated.baseLock !== undefined) syncConfig.baseLock = validated.baseLock;
 	if (validated.minimumRole !== undefined) syncConfig.minimumRole = validated.minimumRole;
 	if (validated.memberNumbers !== undefined) syncConfig.memberNumbers = sanitizeMemberNumbers(validated.memberNumbers);
@@ -1708,6 +2214,15 @@ function checkDeviousPadlocksTimers(): void {
 	}
 
 	// Safety watchdog: catches silent in-memory lock tampering (e.g. direct Appearance edits by cheat mods)
+	if (ServerPlayerIsInChatRoom()) {
+		refreshProtectedItemsCache(Player);
+		if (Array.isArray(ChatRoomCharacter)) {
+			ChatRoomCharacter.forEach((c) => {
+				if (!c.IsPlayer()) refreshProtectedItemsCache(c);
+			});
+		}
+	}
+
 	if (
 		modStorage.deviousPadlock?.state &&
 		ServerPlayerIsInChatRoom() &&
@@ -1790,7 +2305,7 @@ function applyEffectiveBaseLockToPadlock(groupName: AssetGroupItemName): boolean
 
 export function syncPadlockConfigurationWithItemGroups(
 	groupNames: AssetGroupItemName[],
-	config: Omit<DeviousPadlockSettings, "item" | "owner" | "lockTag">,
+	config: SyncablePadlockConfig,
 	push = true
 ) {
 	const uniqueGroupNames = [...new Set(groupNames)].filter((g) => Boolean(modStorage.deviousPadlock?.itemGroups?.[g]));
@@ -1838,7 +2353,7 @@ export function isItemGroupSynced(target: Character, groupName: AssetGroupItemNa
 	return target.DOGS.deviousPadlock.synced.some((config) => config.groupNames?.includes(groupName));
 }
 
-export function getSyncConfigOfItemGroup(target: Character, groupName: AssetGroupItemName): Omit<DeviousPadlockSettings, "item" | "owner" | "lockTag"> | null {
+export function getSyncConfigOfItemGroup(target: Character, groupName: AssetGroupItemName): SyncablePadlockConfig | null {
 	if (target.IsPlayer()) {
 		if (!modStorage.deviousPadlock.synced) return null;
 		const config = modStorage.deviousPadlock.synced.find((c) => c.groupNames.includes(groupName));
@@ -1856,7 +2371,7 @@ export function getSyncConfigOfItemGroup(target: Character, groupName: AssetGrou
 export function isItemGroupSyncedWithConfig(
 	target: Character,
 	groupName: AssetGroupItemName,
-	config: Omit<DeviousPadlockSettings, "item" | "owner" | "lockTag">
+	config: SyncablePadlockConfig
 ): boolean {
 	if (target.IsPlayer()) {
 		if (!modStorage.deviousPadlock.synced) return false;
@@ -2040,14 +2555,19 @@ export async function loadDeviousPadlock(): Promise<void> {
 			}
 
 			const groupedByConfig: Array<{
-				config: Omit<DeviousPadlockSettings, "item" | "owner" | "lockTag">;
+				config: SyncablePadlockConfig;
 				groups: AssetGroupItemName[];
 			}> = [];
 
 			for (const groupName of data.groupNames) {
+				const existingBefore = getPadlockSettings(Player, groupName);
 				const result = await validatePadlockSettingsUpdate(sender, data.settings, groupName);
 				if (!result.valid) continue;
 				const validatedSyncConfig = await buildValidatedSyncConfig(result.data);
+				// Preserve existing memberNumbers if the sender is not authorized to change memberNumbers on this lock
+				if (validatedSyncConfig.memberNumbers === undefined && existingBefore?.memberNumbers?.length) {
+					validatedSyncConfig.memberNumbers = [...existingBefore.memberNumbers];
+				}
 				const existingBucket = groupedByConfig.find((bucket) => isEqual(bucket.config, validatedSyncConfig));
 				if (existingBucket) {
 					existingBucket.groups.push(groupName);
@@ -2114,13 +2634,47 @@ export async function loadDeviousPadlock(): Promise<void> {
 		});
 	});
 
-	hookFunction("DialogCanUnlock", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
+	// Standard DOGS unlock permission check (runs at ADD_BEHAVIOR so external mods are NOT overridden when anti-cheat buttons are disabled)
+	hookFunction("DialogCanUnlock", HookPriority.ADD_BEHAVIOR, (args, next) => {
 		const [target, item] = args;
-		const itemGroupName = item.Asset?.Group?.Name as AssetGroupItemName | undefined;
+		const itemGroupName = item?.Asset?.Group?.Name as AssetGroupItemName | undefined;
 		if (itemGroupName && isDeviousLock(item, target) && (target.IsPlayer() || target.DOGS)) {
 			const settings = getPadlockSettings(target, itemGroupName);
 			if (!settings) return next(args);
 			return hasKeyToPadlock(itemGroupName, Player, target);
+		}
+		return next(args);
+	});
+
+	// Strict OVERRIDE_BEHAVIOR unlock block ONLY when preventCheatButtons (or an active cheat command guard) is enabled on this slot
+	hookFunction("DialogCanUnlock", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
+		const [target, item] = args;
+		const itemGroupName = item?.Asset?.Group?.Name as AssetGroupItemName | undefined;
+		if (
+			target &&
+			itemGroupName &&
+			isDeviousLock(item, target) &&
+			isGroupProtectedNow(itemGroupName, target)
+		) {
+			return false;
+		}
+		return next(args);
+	});
+
+	// Allow authorized DOGS keyholders (e.g. Member Numbers on OwnerPadlock / LoversPadlock) to open & configure
+	// locked items like Chastity Belts, while non-DOGS players remain natively blocked by Bondage Club.
+	safeHookOptional("InventoryOwnerOnlyItem", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
+		const item = args[0] as Item | undefined;
+		if (canBypassBaseLockRestrictionForItem(item, "owner")) {
+			return false;
+		}
+		return next(args);
+	});
+
+	safeHookOptional("InventoryLoverOnlyItem", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
+		const item = args[0] as Item | undefined;
+		if (canBypassBaseLockRestrictionForItem(item, "lover")) {
+			return false;
 		}
 		return next(args);
 	});
@@ -2135,7 +2689,7 @@ export async function loadDeviousPadlock(): Promise<void> {
 		if (
 			target &&
 			isExternalBypassContext() &&
-			isGroupProtectedFromCheatButtons(resolvedGroupName, target)
+			isGroupProtectedNow(resolvedGroupName, target)
 		) {
 			notifyCheatBypassAttempt("unlock button", target);
 			return;
@@ -2150,7 +2704,7 @@ export async function loadDeviousPadlock(): Promise<void> {
 				const groupName = item.Asset.Group.Name as AssetGroupItemName;
 				if (
 					modStorage.deviousPadlock?.itemGroups?.[groupName] &&
-					hasKeyToPadlock(groupName, Player, Player)
+					(hasKeyToPadlock(groupName, Player, Player) || safewordActiveDepth > 0)
 				) {
 					delete modStorage.deviousPadlock.itemGroups[groupName];
 					unsyncItemGroups([groupName], false);
@@ -2163,7 +2717,7 @@ export async function loadDeviousPadlock(): Promise<void> {
 
 	// Track trusted clicks and official BC safeword/sync paths so we only block unauthorized mod button bypasses
 	installTrustedClickTracker();
-
+	installCheatCommandKeyGuard();
 	["ChatRoomSafewordRevert", "ChatRoomSafewordRelease"].forEach((fnName) => {
 		safeHookOptional(fnName, HookPriority.ADD_BEHAVIOR, (args, next) => {
 			safewordActiveDepth++;
@@ -2193,14 +2747,50 @@ export async function loadDeviousPadlock(): Promise<void> {
 			remoteSyncDepth--;
 		}
 		if (Array.isArray(ChatRoomCharacter)) {
-			ChatRoomCharacter.forEach((c) => syncRemoteDeviousLockFlags(c));
+			ChatRoomCharacter.forEach((c) => {
+				syncRemoteDeviousLockFlags(c);
+				refreshProtectedItemsCache(c);
+			});
 		}
 		return ret;
 	});
 
-	// Block unauthorized release/escape buttons (e.g., UltraBC / BCC Total Release & Release) on both self and other players
+	// Single-slot release: only block if that specific slot is protected; full release selectively preserves protected slots
+	safeHookOptional("CharacterRelease", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
+		const target = args[0] as Character | undefined;
+		const groupName = args[1] as AssetGroupItemName | undefined;
+		if (
+			target &&
+			ServerPlayerIsInChatRoom() &&
+			isExternalBypassContext()
+		) {
+			if (typeof groupName === "string") {
+				if (isGroupProtectedNow(groupName, target)) {
+					notifyCheatBypassAttempt("release button", target);
+					return;
+				}
+			} else if (hasAnyProtectedSlotNow(target)) {
+				const snapshots = snapshotProtectedItems(target);
+				const memberKey = typeof target.MemberNumber === "number" ? target.MemberNumber : -1;
+				activeProtectedSnapshots.set(memberKey, snapshots);
+				let ret: unknown;
+				try {
+					ret = next(args);
+				} finally {
+					const { tampered } = restoreProtectedSlotsOnCharacter(target, snapshots);
+					activeProtectedSnapshots.delete(memberKey);
+					if (tampered) {
+						notifyCheatBypassAttempt("release button", target);
+					}
+				}
+				return ret;
+			}
+		}
+		return next(args);
+	});
+
+	// Selectively shield ONLY protected slots during full-body release/escape calls so unprotected items still open
 	[
-		"CharacterRelease",
 		"CharacterReleaseTotal",
 		"CharacterReleaseFromLock",
 		"CharacterReleaseNoLock",
@@ -2212,10 +2802,22 @@ export async function loadDeviousPadlock(): Promise<void> {
 				target &&
 				ServerPlayerIsInChatRoom() &&
 				isExternalBypassContext() &&
-				hasPreventCheatButtonsActive(target)
+				hasAnyProtectedSlotNow(target)
 			) {
-				notifyCheatBypassAttempt("release button", target);
-				return;
+				const snapshots = snapshotProtectedItems(target);
+				const memberKey = typeof target.MemberNumber === "number" ? target.MemberNumber : -1;
+				activeProtectedSnapshots.set(memberKey, snapshots);
+				let ret: unknown;
+				try {
+					ret = next(args);
+				} finally {
+					const { tampered } = restoreProtectedSlotsOnCharacter(target, snapshots);
+					activeProtectedSnapshots.delete(memberKey);
+					if (tampered) {
+						notifyCheatBypassAttempt("release button", target);
+					}
+				}
+				return ret;
 			}
 			return next(args);
 		});
@@ -2228,7 +2830,7 @@ export async function loadDeviousPadlock(): Promise<void> {
 		if (
 			target &&
 			isExternalBypassContext() &&
-			isGroupProtectedFromCheatButtons(groupName, target)
+			isGroupProtectedNow(groupName, target)
 		) {
 			notifyCheatBypassAttempt("remove item button", target);
 			return;
@@ -2236,32 +2838,22 @@ export async function loadDeviousPadlock(): Promise<void> {
 		return next(args);
 	});
 
-	// Block replacing a protected Devious Padlock slot or equipping items via mod buttons while unable to interact
+	// Block replacing a protected Devious Padlock slot via mod buttons (without blocking benign animation mods like BCAR/Seidr)
 	safeHookOptional("InventoryWear", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
 		const target = args[0] as Character | undefined;
 		const groupName = args[2] as AssetGroupItemName | undefined;
-		if (target && isExternalBypassContext()) {
-			if (isGroupProtectedFromCheatButtons(groupName, target)) {
-				notifyCheatBypassAttempt("replace locked item", target);
-				return InventoryGet(target, groupName as AssetGroupName);
-			}
-			const recentUserClick = Date.now() - lastTrustedUserClickTime < 500;
-			if (
-				target.IsPlayer() &&
-				ServerPlayerIsInChatRoom() &&
-				!remoteControlIsInteracting &&
-				recentUserClick &&
-				!Player.CanInteract() &&
-				hasPreventCheatButtonsActive(Player)
-			) {
-				notifyCheatBypassAttempt("external wardrobe button", Player);
-				return InventoryGet(Player, groupName as AssetGroupName);
-			}
+		if (
+			target &&
+			isExternalBypassContext() &&
+			isGroupProtectedNow(groupName, target)
+		) {
+			notifyCheatBypassAttempt("replace locked item", target);
+			return InventoryGet(target, groupName as AssetGroupName);
 		}
 		return next(args);
 	});
 
-	// Block mod buttons that try to strip/replace protected locks via ServerAppearanceLoadFromBundle in a chat room
+	// Selectively protect locked slots in ServerAppearanceLoadFromBundle while letting unprotected slots update
 	safeHookOptional("ServerAppearanceLoadFromBundle", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
 		const target = args[0] as Character | undefined;
 		const bundle = args[2] as Array<{ Group?: string; Name?: string; Property?: ItemPropertiesMinimized }> | undefined;
@@ -2270,30 +2862,51 @@ export async function loadDeviousPadlock(): Promise<void> {
 			CurrentScreen === "ChatRoom" &&
 			ServerPlayerIsInChatRoom() &&
 			isExternalBypassContext() &&
-			hasPreventCheatButtonsActive(target) &&
-			Array.isArray(bundle) &&
-			hasStrippedProtectedLockInBundle(target, bundle)
+			hasAnyProtectedSlotNow(target) &&
+			Array.isArray(bundle)
 		) {
-			notifyCheatBypassAttempt("outfit/appearance override", target);
+			const { tampered, unrestorable } = sanitizeBundleForProtectedSlots(target, bundle);
+			if (tampered) {
+				notifyCheatBypassAttempt("outfit/appearance override", target);
+				if (unrestorable) return;
+			}
+		}
+		return next(args);
+	});
+
+	// Block force-leave (/leave, /quit, mod buttons) whenever the player is not allowed to leave the room
+	safeHookOptional("ChatRoomLeave", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
+		const chatRoomCanLeaveFn = (window as unknown as { ChatRoomCanLeave?: () => boolean }).ChatRoomCanLeave;
+		if (
+			ServerPlayerIsInChatRoom() &&
+			isExternalBypassContext() &&
+			(hasPreventCheatButtonsActive(Player) || hasPreventCheatCommandsActive(Player)) &&
+			typeof chatRoomCanLeaveFn === "function" &&
+			!chatRoomCanLeaveFn()
+		) {
+			notifyCheatBypassAttempt("force-leave", Player);
 			return;
 		}
 		return next(args);
 	});
 
-	// Block force-leave (/quit) mod buttons when the player is not allowed to leave the room
-	safeHookOptional("ChatRoomLeave", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
-		const chatRoomCanLeaveFn = (window as unknown as { ChatRoomCanLeave?: () => boolean }).ChatRoomCanLeave;
-		const recentUserClick = Date.now() - lastTrustedUserClickTime < 500;
+	// Block unauthorized wardrobe bypasses (e.g. /wardrobe or mod wardrobe buttons) while bound / unable to change clothes
+	safeHookOptional("CharacterAppearanceLoadCharacter", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
+		const target = args[0] as Character | undefined;
 		if (
+			target &&
 			ServerPlayerIsInChatRoom() &&
-			recentUserClick &&
+			!remoteControlIsInteracting &&
 			isExternalBypassContext() &&
-			hasPreventCheatButtonsActive(Player) &&
-			typeof chatRoomCanLeaveFn === "function" &&
-			!chatRoomCanLeaveFn()
+			(hasPreventCheatButtonsActive(Player) || hasPreventCheatCommandsActive(Player))
 		) {
-			notifyCheatBypassAttempt("force-leave button", Player);
-			return;
+			const canChangeOwn = typeof Player.CanChangeOwnClothes === "function"
+				? Player.CanChangeOwnClothes()
+				: Player.CanInteract();
+			if ((target.IsPlayer() && (!Player.CanInteract() || !canChangeOwn)) || (!target.IsPlayer() && !Player.CanInteract())) {
+				notifyCheatBypassAttempt("wardrobe bypass", target);
+				return;
+			}
 		}
 		return next(args);
 	});
@@ -2413,7 +3026,10 @@ export async function loadDeviousPadlock(): Promise<void> {
 			remoteSyncDepth--;
 		}
 		if (Array.isArray(ChatRoomCharacter)) {
-			ChatRoomCharacter.forEach((c) => syncRemoteDeviousLockFlags(c));
+			ChatRoomCharacter.forEach((c) => {
+				syncRemoteDeviousLockFlags(c);
+				refreshProtectedItemsCache(c);
+			});
 		}
 		checkDeviousPadlocks(Player, true);
 		return ret;
@@ -2427,7 +3043,7 @@ export async function loadDeviousPadlock(): Promise<void> {
 			target &&
 			groupName &&
 			isExternalBypassContext() &&
-			isGroupProtectedFromCheatButtons(groupName, target)
+			isGroupProtectedNow(groupName, target)
 		) {
 			const settings = getPadlockSettings(target, groupName);
 			const currentItem = InventoryGet(target, groupName);
@@ -2440,6 +3056,8 @@ export async function loadDeviousPadlock(): Promise<void> {
 				notifyCheatBypassAttempt("item update bypass", target);
 				if (target.IsPlayer()) {
 					window.setTimeout(() => checkDeviousPadlocks(null, false), 0);
+				} else {
+					restoreProtectedSlotsOnCharacter(target);
 				}
 				return;
 			}
@@ -2451,21 +3069,25 @@ export async function loadDeviousPadlock(): Promise<void> {
 		return ret;
 	});
 
-	// Also observe & guard full-character updates (e.g. BCC direct Appearance edits + ChatRoomCharacterUpdate)
+	// Selectively restore ONLY protected slots on ChatRoomCharacterUpdate so unprotected slot changes still sync
 	safeHookOptional("ChatRoomCharacterUpdate", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
 		if (remoteControlIsInteracting) return next(args);
 		const target = args[0] as Character | undefined;
 		if (
 			target &&
 			isExternalBypassContext() &&
-			hasPreventCheatButtonsActive(target) &&
-			hasStrippedProtectedLockInAppearance(target)
+			hasAnyProtectedSlotNow(target)
 		) {
-			notifyCheatBypassAttempt("character update bypass", target);
-			if (target.IsPlayer()) {
-				window.setTimeout(() => checkDeviousPadlocks(null, false), 0);
+			const { tampered, unrestorable } = restoreProtectedSlotsOnCharacter(target);
+			if (tampered) {
+				notifyCheatBypassAttempt("character update bypass", target);
+				if (unrestorable) {
+					if (target.IsPlayer()) {
+						window.setTimeout(() => checkDeviousPadlocks(null, false), 0);
+					}
+					return;
+				}
 			}
-			return;
 		}
 		const ret = next(args);
 		if (target?.IsPlayer() && dogsInternalActionDepth === 0) {
@@ -2483,10 +3105,13 @@ export async function loadDeviousPadlock(): Promise<void> {
 		}
 		const [data] = args;
 		const item = data?.Item;
-		const target2 = item?.Target === Player.MemberNumber ? Player : getPlayer(item?.Target);
-		if (!target2?.IsPlayer()) return;
+		const targetChar = item?.Target === Player.MemberNumber ? Player : getPlayer(item?.Target);
+		if (targetChar) {
+			refreshProtectedItemsCache(targetChar);
+		}
+		if (!targetChar?.IsPlayer()) return;
 		const target1 = getPlayer(data?.Source) ?? null;
-		onAppearanceChange(target1, target2);
+		onAppearanceChange(target1, targetChar);
 	});
 
 	hookFunction("ChatRoomSyncSingle", HookPriority.OBSERVE, (args, next) => {
@@ -2497,10 +3122,13 @@ export async function loadDeviousPadlock(): Promise<void> {
 			remoteSyncDepth--;
 		}
 		const [data] = args;
-		const target2 = data?.Character?.MemberNumber === Player.MemberNumber ? Player : getPlayer(data?.Character?.MemberNumber);
-		if (!target2?.IsPlayer()) return;
+		const targetChar = data?.Character?.MemberNumber === Player.MemberNumber ? Player : getPlayer(data?.Character?.MemberNumber);
+		if (targetChar) {
+			refreshProtectedItemsCache(targetChar);
+		}
+		if (!targetChar?.IsPlayer()) return;
 		const target1 = getPlayer(data?.SourceMemberNumber) ?? null;
-		onAppearanceChange(target1, target2);
+		onAppearanceChange(target1, targetChar);
 	});
 
 	hookFunction("ElementButton.CreateForAsset", HookPriority.OBSERVE, (args, next) => {
@@ -2585,40 +3213,42 @@ export async function loadDeviousPadlock(): Promise<void> {
 		return next(args);
 	});
 
-	hookFunction("CommandExecute", HookPriority.ADD_BEHAVIOR, (args, next) => {
-		if (modStorage.deviousPadlock.itemGroups === undefined || Object.keys(modStorage.deviousPadlock.itemGroups).length === 0) return next(args);
-		for (const _itemGroup in modStorage.deviousPadlock.itemGroups ?? {}) {
-			const itemGroup = _itemGroup as AssetGroupItemName;
-			if (getPadlockSettings(Player, itemGroup)?.preventCheatCommands) {
-				break;
-			} else {
-				const len = Object.keys(modStorage.deviousPadlock.itemGroups!).length;
-				if (itemGroup === Object.keys(modStorage.deviousPadlock.itemGroups!)[len - 1]) {
-					return next(args);
-				}
-			}
+	// Intercept chat commands early (before cheat mods hooking ChatRoomSendChat or CommandExecute can fire)
+	safeHookOptional("ChatRoomSendChat", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
+		const inputEl = document.getElementById("InputChat") as HTMLInputElement | HTMLTextAreaElement | null;
+		if (inputEl && checkAndBlockCheatCommand(inputEl.value)) {
+			inputEl.value = "";
+			return;
 		}
-		const command = args[0].toLowerCase().trim();
-		const commandWord = command.split(/\s+/)[0];
-		let prevent = false;
-		KNOWN_CHEAT_COMMANDS.forEach((c) => {
-			if (commandWord === c) {
-				messagesManager.sendAction(
-					`${getNickname(Player)} tried to use cheat command ${c}`
-				);
-				return prevent = true;
-			}
-		});
-		if (prevent) return false;
+		return next(args);
+	});
+
+	hookFunction("CommandExecute", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
+		if (checkAndBlockCheatCommand(args[0])) {
+			return true;
+		}
 		return next(args);
 	});
 
 	// Intercept outgoing ServerSend packets to:
-	// 1) Block direct mod bypasses (e.g. BCC sending ChatRoomCharacterItemUpdate / ChatRoomCharacterUpdate directly)
+	// 1) Block direct mod bypasses (e.g. BCC sending ChatRoomLeave / ChatRoomCharacterItemUpdate / ChatRoomCharacterUpdate directly)
 	// 2) Replace DeviousPadlock asset references in chat actions with plain text for non-DOGS players
 	hookFunction("ServerSend", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
 		try {
 			const [command, data] = args as [string, unknown];
+
+			if (isExternalBypassContext() && command === "ChatRoomLeave") {
+				const chatRoomCanLeaveFn = (window as unknown as { ChatRoomCanLeave?: () => boolean }).ChatRoomCanLeave;
+				if (
+					ServerPlayerIsInChatRoom() &&
+					(hasPreventCheatButtonsActive(Player) || hasPreventCheatCommandsActive(Player)) &&
+					typeof chatRoomCanLeaveFn === "function" &&
+					!chatRoomCanLeaveFn()
+				) {
+					notifyCheatBypassAttempt("force-leave packet", Player);
+					return;
+				}
+			}
 
 			if (isExternalBypassContext() && CommonIsObject(data)) {
 				const payload = data as Record<string, unknown>;
@@ -2627,7 +3257,7 @@ export async function loadDeviousPadlock(): Promise<void> {
 					const targetNum = typeof payload.Target === "number" ? payload.Target : undefined;
 					const groupName = payload.Group as AssetGroupItemName | undefined;
 					const target = targetNum === Player.MemberNumber ? Player : (targetNum !== undefined ? getPlayer(targetNum) : null);
-					if (target && groupName && isGroupProtectedFromCheatButtons(groupName, target)) {
+					if (target && groupName && isGroupProtectedNow(groupName, target)) {
 						const settings = getPadlockSettings(target, groupName);
 						const prop = payload.Property as ItemPropertiesMinimized | undefined;
 						const lockMissing =
@@ -2638,6 +3268,8 @@ export async function loadDeviousPadlock(): Promise<void> {
 							notifyCheatBypassAttempt("direct item packet bypass", target);
 							if (target.IsPlayer()) {
 								window.setTimeout(() => checkDeviousPadlocks(null, false), 0);
+							} else {
+								restoreProtectedSlotsOnCharacter(target);
 							}
 							return;
 						}
@@ -2646,17 +3278,19 @@ export async function loadDeviousPadlock(): Promise<void> {
 					const target = resolveCharacterFromUpdatePayload(payload);
 					if (
 						target &&
-						hasPreventCheatButtonsActive(target) &&
-						hasStrippedProtectedLockInBundle(
+						hasAnyProtectedSlotNow(target)
+					) {
+						const { tampered, unrestorable } = sanitizeBundleForProtectedSlots(
 							target,
 							payload.Appearance as Array<{ Group?: string; Name?: string; Property?: ItemPropertiesMinimized }>
-						)
-					) {
-						notifyCheatBypassAttempt("direct character packet bypass", target);
-						if (target.IsPlayer()) {
-							window.setTimeout(() => checkDeviousPadlocks(null, false), 0);
+						);
+						if (tampered) {
+							notifyCheatBypassAttempt("direct character packet bypass", target);
+							if (target.IsPlayer()) {
+								window.setTimeout(() => checkDeviousPadlocks(null, false), 0);
+							}
+							if (unrestorable) return;
 						}
-						return;
 					}
 				}
 			}

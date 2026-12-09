@@ -37,10 +37,11 @@ export interface ModStorage {
     },
     deviousPadlock: {
         state?: boolean
+        immersive?: boolean
         putMinimumRole?: PutPadlockMinimumRole
         profiles?: DeviousPadlockProfile[]
         synced?: (
-            Omit<DeviousPadlockSettings, "item" | "owner"> & {
+            Omit<DeviousPadlockSettings, "item" | "owner" | "lockTag" | "lockedAt"> & {
                 groupNames: AssetGroupItemName[]
             }
         )[]
@@ -98,9 +99,6 @@ function migrateLegacyPadlockConfig(config: Record<string, any>, withItemData = 
 
     config.baseLock = baseLock;
     config.minimumRole = normalizeMinimumRole(baseLock, config.minimumRole);
-    if (baseLock !== BasePadlock.EXCLUSIVE) {
-        config.memberNumbers = [];
-    }
 
     if (withItemData && config.item && typeof config.item === "object") {
         config.item.property ??= {};
@@ -113,10 +111,8 @@ function migrateLegacyPadlockConfig(config: Record<string, any>, withItemData = 
 
 /**
  * Builds a lightweight, room-safe snapshot of modStorage for network broadcasting.
- * Strips private profiles (which also prevents leaking plaintext profile combinations)
- * and strips heavy local restore data (item.color, item.craft, item.property) that other
- * players never need, preventing large BCX outfits with many locks from exceeding BC's
- * hidden chat message size limit.
+ * Strips private profiles (preventing plaintext combination leaks) and heavy local restore
+ * fields so large outfits with many locks stay well within BC's hidden message size limit.
  */
 function buildPublicSyncStorage(): ModStorage {
     const publicItemGroups: Partial<Record<AssetGroupItemName, DeviousPadlockSettings>> = {};
@@ -133,6 +129,7 @@ function buildPublicSyncStorage(): ModStorage {
         };
 
         if (entry.lockTag) compactEntry.lockTag = entry.lockTag;
+        if (entry.lockedAt) compactEntry.lockedAt = entry.lockedAt;
         if (entry.baseLock) compactEntry.baseLock = entry.baseLock;
         if (entry.minimumRole !== undefined) compactEntry.minimumRole = entry.minimumRole;
         if (Array.isArray(entry.memberNumbers) && entry.memberNumbers.length > 0) {
@@ -153,6 +150,7 @@ function buildPublicSyncStorage(): ModStorage {
         misc: {},
         deviousPadlock: {
             state: modStorage.deviousPadlock?.state,
+            immersive: modStorage.deviousPadlock?.immersive,
             putMinimumRole: modStorage.deviousPadlock?.putMinimumRole,
             synced: modStorage.deviousPadlock?.synced,
             itemGroups: publicItemGroups
