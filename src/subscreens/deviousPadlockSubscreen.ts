@@ -1,18 +1,24 @@
 import { BaseSubscreen } from "zois-core/ui";
-import { modStorage, SavedItem } from "modules/storage";
-import { PutPadlockMinimumRole } from "src/modules/deviousPadlock";
-import { toastsManager } from "zois-core/toasts";
-import { createElement, LockKeyhole } from "lucide";
+import { modStorage, syncStorage } from "modules/storage";
+import { isImmersiveLockActive, PutPadlockMinimumRole } from "src/modules/deviousPadlock";
 import { getText } from "zois-core/localization";
+import deviousPadlockImage from "images/devious-padlock.png";
 
+const putMinimumRolesOrder: PutPadlockMinimumRole[] = [
+    PutPadlockMinimumRole.PUBLIC,
+    PutPadlockMinimumRole.FRIEND,
+    PutPadlockMinimumRole.WHITELIST,
+    PutPadlockMinimumRole.LOVER,
+    PutPadlockMinimumRole.OWNER
+];
 
-const putPadlockMinimumRolesNames = {
+const putMinimumRolesNames: Record<PutPadlockMinimumRole, () => string> = {
     [PutPadlockMinimumRole.PUBLIC]: () => getText("common.minimum_roles.public"),
     [PutPadlockMinimumRole.FRIEND]: () => getText("common.minimum_roles.friend"),
     [PutPadlockMinimumRole.WHITELIST]: () => getText("common.minimum_roles.whitelist"),
     [PutPadlockMinimumRole.LOVER]: () => getText("common.minimum_roles.lover"),
     [PutPadlockMinimumRole.OWNER]: () => getText("common.minimum_roles.owner")
-} as const;
+};
 
 export class DeviousPadlockSubscreen extends BaseSubscreen {
     public get name(): string {
@@ -23,59 +29,83 @@ export class DeviousPadlockSubscreen extends BaseSubscreen {
         return getText("common.devious_padlock");
     }
 
-    public get buttonIcon(): SVGElement {
-        return createElement(LockKeyhole);
+    public get buttonIcon(): string {
+        return deviousPadlockImage;
     }
 
     public onLoad(): void {
+        const immersiveLocked = isImmersiveLockActive();
+
+        // Main Enable Devious Padlocks toggle (locked ON when Immersive Mode is active while wearing a lock)
         this.createCheckbox({
-            text: getText("settings.enabled"),
-            x: 100,
-            y: 300,
-            isChecked: !!modStorage.deviousPadlock.state,
-            onChange() {
+            text: "Enable Devious Padlocks",
+            x: 150,
+            y: 220,
+            width: 850,
+            isChecked: Boolean(modStorage.deviousPadlock?.state),
+            isDisabled: () => isImmersiveLockActive(),
+            onChange: () => {
+                if (isImmersiveLockActive()) return;
                 modStorage.deviousPadlock.state = !modStorage.deviousPadlock.state;
-            },
+                syncStorage();
+                this.setSubscreen(new DeviousPadlockSubscreen());
+            }
+        });
+
+        // Optional user-controlled Immersive Mode toggle
+        this.createCheckbox({
+            text: "Immersive mode (prevent disabling while locked)",
+            x: 150,
+            y: 320,
+            width: 950,
+            isChecked: Boolean(modStorage.deviousPadlock?.immersive),
+            isDisabled: () => isImmersiveLockActive(),
+            onChange: () => {
+                if (isImmersiveLockActive()) return;
+                modStorage.deviousPadlock.immersive = !modStorage.deviousPadlock.immersive;
+                syncStorage();
+                this.setSubscreen(new DeviousPadlockSubscreen());
+            }
         });
 
         this.createText({
-            text: getText("settings.devious_padlock.minimum_role_to_put_padlock"),
-            x: 100,
-            y: 420,
-            width: 600,
-            height: 50
-        }).style.textAlign = "center";
+            text: immersiveLocked
+                ? "Immersive mode is currently active: you cannot disable Devious Padlocks or turn off Immersive mode until all active Devious Padlocks are unlocked (or released via Bondage Club's official safeword)."
+                : "Optional: When enabled, the 'Enable Devious Padlocks' toggle and this setting are locked while you are wearing at least one active Devious Padlock. Both automatically unlock once all Devious Padlocks are removed.",
+            x: 150,
+            y: 410,
+            width: 1150,
+            withBackground: true,
+            color: immersiveLocked ? "red" : undefined,
+            padding: 2
+        });
+
+        // Minimum role required for other players to put a Devious Padlock on you
+        this.createText({
+            text: "Minimum role to put Devious Padlocks on you:",
+            x: 150,
+            y: 620,
+            width: 900
+        });
+
+        const currentRole = modStorage.deviousPadlock?.putMinimumRole ?? PutPadlockMinimumRole.PUBLIC;
+        const currentRoleIndex = Math.max(0, putMinimumRolesOrder.indexOf(currentRole));
 
         this.createBackNextButton({
-            x: 100,
-            y: 485,
-            width: 600,
+            x: 150,
+            y: 690,
+            width: 800,
             height: 80,
-            currentIndex: Object.values(PutPadlockMinimumRole).slice(Object.values(PutPadlockMinimumRole).length / 2).indexOf(modStorage.deviousPadlock.putMinimumRole ?? PutPadlockMinimumRole.PUBLIC),
-            items: Object.values(PutPadlockMinimumRole).slice(Object.values(PutPadlockMinimumRole).length / 2).map((r) => {
-                return [putPadlockMinimumRolesNames[r as PutPadlockMinimumRole](), r];
-            }),
-            onChange(value) {
+            currentIndex: currentRoleIndex,
+            items: putMinimumRolesOrder.map((role) => [putMinimumRolesNames[role](), role]),
+            onChange: (value: PutPadlockMinimumRole) => {
                 modStorage.deviousPadlock.putMinimumRole = value;
-            },
+                syncStorage();
+            }
         });
+    }
 
-        this.createText({
-            text: getText("settings.devious_padlock.description"),
-            x: 900,
-            y: 250,
-            width: 800,
-            withBackground: true,
-            padding: 2
-        });
-
-        this.createText({
-            text: getText("settings.devious_padlock.escape_tip"),
-            x: 900,
-            y: 700,
-            width: 800,
-            fontSize: 2.5,
-            padding: 2
-        });
+    public onExit(): void {
+        syncStorage();
     }
 }
