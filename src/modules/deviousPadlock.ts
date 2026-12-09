@@ -169,248 +169,190 @@ export function canManageMemberNumbers(
 	return false;
 }
 
+let goldenDogsBadgeCanvas: HTMLCanvasElement | null = null;
+let redDogsBadgeCanvas: HTMLCanvasElement | null = null;
+let isBuildingGoldenDogsBadge = false;
+let isBuildingRedDogsBadge = false;
+let handledByPrimaryOverlayHook = false;
+let hasInstalledDogsBadgeTapTracker = false;
+let tappedDogsBadgeMemberNumber: number | null = null;
+let tappedDogsBadgeUntil = 0;
+
+const dogsBadgeHitboxes = new Map<number, { x: number; y: number; size: number; seenAt: number }>();
+
 /**
- * Checks whether the local player is allowed to bypass Bondage Club's OwnerPadlock/LoversPadlock
- * interaction block on a worn item (e.g. opening a Chastity Belt) because they hold a valid DOGS key.
- * Never bypasses items that are intrinsically OwnerOnly/LoverOnly themselves.
+ * Returns true if the given DOGS version string predates Experimental 1.02.
  */
-function canBypassBaseLockRestrictionForItem(
-	item: Item | null | undefined,
-	lockType: "owner" | "lover"
-): boolean {
-	if (!item?.Asset) return false;
-	if (lockType === "owner" && item.Asset.OwnerOnly) return false;
-	if (lockType === "lover" && item.Asset.LoverOnly) return false;
-
-	const target = CurrentCharacter;
-	if (!target || (!target.IsPlayer() && !target.DOGS)) return false;
-	const groupName = item.Asset.Group?.Name as AssetGroupItemName | undefined;
-	if (!groupName) return false;
-	if (InventoryGet(target, groupName) !== item) return false;
-	if (!isDeviousLock(item, target)) return false;
-
-	return hasKeyToPadlock(groupName, Player, target);
+function isOutdatedDogsVersion(version?: string): boolean {
+	if (!version || typeof version !== "string") return true;
+	const match = /experimental\s+(\d+)\.(\d+)/i.exec(version.trim());
+	if (!match) return true;
+	const major = Number.parseInt(match[1], 10);
+	const minor = Number.parseInt(match[2], 10);
+	if (!Number.isFinite(major) || !Number.isFinite(minor)) return true;
+	return major < 1 || (major === 1 && minor < 2);
 }
 
-let goldenDogsBadgeCanvas: HTMLCanvasElement | null = null;
-let outdatedDogsBadgeCanvas: HTMLCanvasElement | null = null;
-let goldenDogsBadgeFallbackImg: HTMLImageElement | null = null;
-let isBuildingGoldenDogsBadge = false;
-let handledByPrimaryOverlayHook = false;
-
-const pinnedDogsBadgeTooltipUntil = new Map<number, number>();
-const lastRenderedDogsBadgeRects = new Map<number, { x: number; y: number; size: number }>();
-let hasInstalledDogsBadgeTapTracker = false;
-
-function getCharacterBadgeKey(C: Character): number | null {
-	if (typeof C.MemberNumber === "number" && Number.isFinite(C.MemberNumber)) {
-		return C.MemberNumber;
+/**
+ * Generates and caches a matte-gold (current) or matte-red (outdated) Devious Padlock badge
+ * for chatroom overlays with zero per-frame filter overhead.
+ */
+function getTintedDogsRoomBadge(variant: "gold" | "red"): HTMLCanvasElement | null {
+	if (variant === "gold") {
+		if (goldenDogsBadgeCanvas) return goldenDogsBadgeCanvas;
+		if (isBuildingGoldenDogsBadge) return null;
+		isBuildingGoldenDogsBadge = true;
+	} else {
+		if (redDogsBadgeCanvas) return redDogsBadgeCanvas;
+		if (isBuildingRedDogsBadge) return null;
+		isBuildingRedDogsBadge = true;
 	}
-	return C.IsPlayer?.() ? -1 : null;
+
+	const img = new Image();
+	img.crossOrigin = "anonymous";
+	img.onload = () => {
+		try {
+			const size = 64;
+			const pad = 6;
+			const drawSize = size - pad * 2;
+
+			const tmp = document.createElement("canvas");
+			tmp.width = size;
+			tmp.height = size;
+			const tmpCtx = tmp.getContext("2d");
+			if (!tmpCtx) return;
+
+			tmpCtx.filter = "grayscale(1) contrast(1.08) brightness(1.08)";
+			tmpCtx.drawImage(img, pad, pad, drawSize, drawSize);
+			tmpCtx.filter = "none";
+
+			const grad = tmpCtx.createLinearGradient(0, pad, size, size - pad);
+			if (variant === "gold") {
+				grad.addColorStop(0, "#ebd79b");
+				grad.addColorStop(0.5, "#c9a354");
+				grad.addColorStop(1, "#987431");
+			} else {
+				grad.addColorStop(0, "#f2a3a3");
+				grad.addColorStop(0.5, "#cc4b4b");
+				grad.addColorStop(1, "#8c2222");
+			}
+
+			tmpCtx.globalCompositeOperation = "source-atop";
+			tmpCtx.globalAlpha = 0.54;
+			tmpCtx.fillStyle = grad;
+			tmpCtx.fillRect(0, 0, size, size);
+
+			tmpCtx.globalCompositeOperation = "color";
+			tmpCtx.globalAlpha = 0.92;
+			tmpCtx.fillStyle = grad;
+			tmpCtx.fillRect(0, 0, size, size);
+
+			tmpCtx.globalCompositeOperation = "destination-in";
+			tmpCtx.globalAlpha = 1;
+			tmpCtx.drawImage(img, pad, pad, drawSize, drawSize);
+
+			const finalCanvas = document.createElement("canvas");
+			finalCanvas.width = size;
+			finalCanvas.height = size;
+			const finalCtx = finalCanvas.getContext("2d");
+			if (!finalCtx) return;
+
+			finalCtx.save();
+			finalCtx.shadowColor = "rgba(0, 0, 0, 0.72)";
+			finalCtx.shadowBlur = 4;
+			finalCtx.shadowOffsetX = 0;
+			finalCtx.shadowOffsetY = 1;
+			finalCtx.drawImage(tmp, 0, 0);
+			finalCtx.restore();
+
+			if (variant === "gold") {
+				goldenDogsBadgeCanvas = finalCanvas;
+			} else {
+				redDogsBadgeCanvas = finalCanvas;
+			}
+		} catch (error) {
+			logger.warn(`Failed to build ${variant} DOGS room badge:`, error);
+		}
+	};
+	img.onerror = () => {
+		if (variant === "gold") isBuildingGoldenDogsBadge = false;
+		else isBuildingRedDogsBadge = false;
+	};
+	img.src = deviousPadlockImage;
+	return null;
 }
 
 function installDogsBadgeTapTracker(): void {
 	if (hasInstalledDogsBadgeTapTracker) return;
 	hasInstalledDogsBadgeTapTracker = true;
 
-	// Capture pointer/mouse taps on the golden badge so touch/tablet users can view
-	// the version tooltip for 3.5s without accidentally opening the character dialog.
-	const handleBadgeTap = (event: Event) => {
-		if (CurrentScreen !== "ChatRoom" || !ServerPlayerIsInChatRoom()) return;
-		if (modStorage?.misc?.showRoomIndicator === false) return;
-		const hideIconState = (window as unknown as { ChatRoomHideIconState?: number }).ChatRoomHideIconState;
-		if (typeof hideIconState === "number" && hideIconState !== 0) return;
-		if (typeof MouseIn !== "function") return;
+	window.addEventListener("pointerdown", () => {
+		const now = Date.now();
+		let hitMemberNumber: number | null = null;
 
-		for (const [memberKey, rect] of lastRenderedDogsBadgeRects.entries()) {
-			if (MouseIn(rect.x, rect.y, rect.size, rect.size)) {
-				pinnedDogsBadgeTooltipUntil.set(memberKey, Date.now() + 3500);
-				event.preventDefault();
-				event.stopPropagation();
-				if (typeof (event as Event & { stopImmediatePropagation?: () => void }).stopImmediatePropagation === "function") {
-					(event as Event & { stopImmediatePropagation: () => void }).stopImmediatePropagation();
-				}
-				return;
+		for (const [memberNum, box] of dogsBadgeHitboxes.entries()) {
+			if (now - box.seenAt > 1500) {
+				dogsBadgeHitboxes.delete(memberNum);
+				continue;
+			}
+			if (typeof MouseIn === "function" && MouseIn(box.x, box.y, box.size, box.size)) {
+				hitMemberNumber = memberNum;
+				break;
 			}
 		}
-	};
 
-	window.addEventListener("pointerdown", handleBadgeTap, true);
-	window.addEventListener("mousedown", handleBadgeTap, true);
-	window.addEventListener("click", handleBadgeTap, true);
-}
-
-function renderTintedDogsBadgeCanvas(
-	img: HTMLImageElement,
-	stops: [string, string, string]
-): HTMLCanvasElement | null {
-	const size = 64;
-	const pad = 6;
-	const drawSize = size - pad * 2;
-
-	const tmp = document.createElement("canvas");
-	tmp.width = size;
-	tmp.height = size;
-	const tmpCtx = tmp.getContext("2d");
-	if (!tmpCtx) return null;
-
-	// Base grayscale silhouette preserving all original shading and keyhole details
-	tmpCtx.filter = "grayscale(1) contrast(1.08) brightness(1.08)";
-	tmpCtx.drawImage(img, pad, pad, drawSize, drawSize);
-	tmpCtx.filter = "none";
-
-	const grad = tmpCtx.createLinearGradient(0, pad, size, size - pad);
-	grad.addColorStop(0, stops[0]);
-	grad.addColorStop(0.5, stops[1]);
-	grad.addColorStop(1, stops[2]);
-
-	// Lift shadows slightly and tint midtones/highlights into the requested palette
-	tmpCtx.globalCompositeOperation = "source-atop";
-	tmpCtx.globalAlpha = 0.52;
-	tmpCtx.fillStyle = grad;
-	tmpCtx.fillRect(0, 0, size, size);
-
-	tmpCtx.globalCompositeOperation = "color";
-	tmpCtx.globalAlpha = 0.9;
-	tmpCtx.fillStyle = grad;
-	tmpCtx.fillRect(0, 0, size, size);
-
-	// Restore exact original transparency mask
-	tmpCtx.globalCompositeOperation = "destination-in";
-	tmpCtx.globalAlpha = 1;
-	tmpCtx.drawImage(img, pad, pad, drawSize, drawSize);
-
-	// Final cached canvas with a soft dark drop-shadow for readability on light and dark rooms
-	const finalCanvas = document.createElement("canvas");
-	finalCanvas.width = size;
-	finalCanvas.height = size;
-	const finalCtx = finalCanvas.getContext("2d");
-	if (!finalCtx) return null;
-
-	finalCtx.save();
-	finalCtx.shadowColor = "rgba(0, 0, 0, 0.72)";
-	finalCtx.shadowBlur = 4;
-	finalCtx.shadowOffsetX = 0;
-	finalCtx.shadowOffsetY = 1;
-	finalCtx.drawImage(tmp, 0, 0);
-	finalCtx.restore();
-
-	return finalCanvas;
-}
-
-/**
- * Checks whether a remote player's DOGS version is older than the current stable release (Experimental 1.02).
- */
-function isOutdatedDogsVersion(version: unknown): boolean {
-	if (typeof version !== "string") return true;
-	const trimmed = version.trim();
-	if (!trimmed) return true;
-
-	// Legacy semantic versions like "2.3.2"
-	if (/^\d+\.\d+/.test(trimmed)) return true;
-
-	const match = /^experimental\s+(\d+)\.(\d+)/i.exec(trimmed);
-	if (!match) return true;
-
-	const major = Number.parseInt(match[1], 10);
-	const minor = Number.parseInt(match[2], 10);
-	if (major < 1) return true;
-	if (major === 1 && minor < 2) return true;
-	return false;
-}
-
-/**
- * Generates and caches both a subtle matte-gold badge (up-to-date) and a subtle crimson-red badge (outdated)
- * so chatroom rendering stays crisp and has zero per-frame filter overhead.
- */
-function getDogsRoomBadge(isOutdated: boolean): HTMLCanvasElement | HTMLImageElement | null {
-	if (isOutdated && outdatedDogsBadgeCanvas) return outdatedDogsBadgeCanvas;
-	if (!isOutdated && goldenDogsBadgeCanvas) return goldenDogsBadgeCanvas;
-	if (goldenDogsBadgeFallbackImg) return goldenDogsBadgeFallbackImg;
-	if (isBuildingGoldenDogsBadge) return null;
-	isBuildingGoldenDogsBadge = true;
-
-	const loadImage = (useCors: boolean) => {
-		const img = new Image();
-		if (useCors && !deviousPadlockImage.startsWith("data:")) {
-			img.crossOrigin = "anonymous";
-		}
-		img.onload = () => {
-			try {
-				const goldCanvas = renderTintedDogsBadgeCanvas(img, ["#ebd79b", "#c9a354", "#987431"]);
-				const redCanvas = renderTintedDogsBadgeCanvas(img, ["#f5a3a3", "#d64545", "#942222"]);
-				if (!goldCanvas || !redCanvas) {
-					goldenDogsBadgeFallbackImg = img;
-					return;
-				}
-				goldenDogsBadgeCanvas = goldCanvas;
-				outdatedDogsBadgeCanvas = redCanvas;
-			} catch (error) {
-				logger.warn("Failed to tint DOGS room badge, using base icon:", error);
-				goldenDogsBadgeFallbackImg = img;
-			}
-		};
-		img.onerror = () => {
-			if (useCors && !deviousPadlockImage.startsWith("data:")) {
-				loadImage(false);
+		if (hitMemberNumber !== null) {
+			if (tappedDogsBadgeMemberNumber === hitMemberNumber && now < tappedDogsBadgeUntil) {
+				tappedDogsBadgeMemberNumber = null;
+				tappedDogsBadgeUntil = 0;
 			} else {
-				isBuildingGoldenDogsBadge = false;
+				tappedDogsBadgeMemberNumber = hitMemberNumber;
+				tappedDogsBadgeUntil = now + 4000;
 			}
-		};
-		img.src = deviousPadlockImage;
-	};
-
-	loadImage(true);
-	return null;
+		} else {
+			tappedDogsBadgeMemberNumber = null;
+			tappedDogsBadgeUntil = 0;
+		}
+	}, true);
 }
 
-/**
- * Draws a subtle golden Devious Padlock indicator (or crimson-red for outdated DOGS versions)
- * below the top-left BCX icon slot for any player running DOGS.
- */
 function drawDogsRoomIndicator(C: Character, CharX: number, CharY: number, Zoom: number): void {
-	if (!C || typeof C.IsPlayer !== "function" || modStorage?.misc?.showRoomIndicator === false) return;
+	if (!C || modStorage?.misc?.showRoomIndicator === false) return;
 	const hideIconState = (window as unknown as { ChatRoomHideIconState?: number }).ChatRoomHideIconState;
 	if (typeof hideIconState === "number" && hideIconState !== 0) return;
 
 	const dogsData = C.IsPlayer() ? modStorage : C.DOGS;
 	if (!dogsData) return;
 
-	const rawVersion = C.IsPlayer()
+	const versionText = C.IsPlayer()
 		? (MOD_DATA.version || modStorage.version || "Active")
-		: dogsData.version;
-	const isOutdated = !C.IsPlayer() && isOutdatedDogsVersion(rawVersion);
+		: (dogsData.version || "Active");
+	const outdated = !C.IsPlayer() && isOutdatedDogsVersion(dogsData.version);
 
-	const badge = getDogsRoomBadge(isOutdated);
+	const badge = getTintedDogsRoomBadge(outdated ? "red" : "gold");
 	if (!badge) return;
 
-	const iconSize = 40 * Zoom;
-	const iconX = CharX + 114 * Zoom;
-	const iconY = CharY + 66 * Zoom;
+	const iconSize = 38 * Zoom;
+	const iconX = CharX + 116 * Zoom;
+	const iconY = CharY + 72 * Zoom;
 
-	const badgeKey = getCharacterBadgeKey(C);
-	if (badgeKey !== null) {
-		lastRenderedDogsBadgeRects.set(badgeKey, { x: iconX, y: iconY, size: iconSize });
+	if (typeof C.MemberNumber === "number") {
+		dogsBadgeHitboxes.set(C.MemberNumber, { x: iconX, y: iconY, size: iconSize, seenAt: Date.now() });
 	}
 
 	const isHovered = typeof MouseIn === "function" && MouseIn(iconX, iconY, iconSize, iconSize);
-	const pinnedUntil = badgeKey !== null ? (pinnedDogsBadgeTooltipUntil.get(badgeKey) ?? 0) : 0;
-	const isPinned = pinnedUntil > Date.now();
-	if (!isPinned && pinnedUntil !== 0 && badgeKey !== null) {
-		pinnedDogsBadgeTooltipUntil.delete(badgeKey);
-	}
-	const showTooltip = isHovered || isPinned;
+	const isTapped =
+		typeof C.MemberNumber === "number" &&
+		tappedDogsBadgeMemberNumber === C.MemberNumber &&
+		Date.now() < tappedDogsBadgeUntil;
 
 	MainCanvas.save();
-	MainCanvas.globalAlpha = showTooltip ? 1.0 : 0.84;
+	MainCanvas.globalAlpha = (isHovered || isTapped) ? 1.0 : 0.84;
 	MainCanvas.drawImage(badge, iconX, iconY, iconSize, iconSize);
 	MainCanvas.restore();
 
-	if (showTooltip) {
-		const versionText = typeof rawVersion === "string" && rawVersion.trim() !== "" ? rawVersion : "Unknown";
-		const label = isOutdated
-			? `DOGS • ${versionText} (outdated)`
-			: `DOGS • ${versionText}`;
+	if (isHovered || isTapped) {
+		const label = outdated ? `DOGS • ${versionText} (outdated)` : `DOGS • ${versionText}`;
 
 		MainCanvas.save();
 		const fontSize = Math.max(13, Math.round(18 * Zoom));
@@ -422,8 +364,8 @@ function drawDogsRoomIndicator(C: Character, CharX: number, CharY: number, Zoom:
 		const boxX = Math.max(8, Math.min(2000 - boxWidth - 8, iconX + iconSize / 2 - boxWidth / 2));
 		const boxY = Math.max(8, iconY - boxHeight - 6);
 
-		MainCanvas.fillStyle = isOutdated ? "rgba(28, 12, 12, 0.90)" : "rgba(18, 16, 14, 0.88)";
-		MainCanvas.strokeStyle = isOutdated ? "rgba(220, 76, 76, 0.9)" : "rgba(212, 175, 95, 0.85)";
+		MainCanvas.fillStyle = "rgba(18, 16, 14, 0.88)";
+		MainCanvas.strokeStyle = outdated ? "rgba(220, 82, 82, 0.9)" : "rgba(212, 175, 95, 0.85)";
 		MainCanvas.lineWidth = 1.5;
 		const radius = 6;
 		MainCanvas.beginPath();
@@ -440,12 +382,34 @@ function drawDogsRoomIndicator(C: Character, CharX: number, CharY: number, Zoom:
 		MainCanvas.fill();
 		MainCanvas.stroke();
 
-		MainCanvas.fillStyle = isOutdated ? "#fecaca" : "#f2dfb0";
+		MainCanvas.fillStyle = outdated ? "#fecaca" : "#f2dfb0";
 		MainCanvas.textAlign = "center";
 		MainCanvas.textBaseline = "middle";
 		MainCanvas.fillText(label, boxX + boxWidth / 2, boxY + boxHeight / 2 + 1);
 		MainCanvas.restore();
 	}
+}
+
+function canBypassBaseLockRestrictionForItem(
+	item: Item | undefined,
+	lockType: "owner" | "lover"
+): boolean {
+	if (!item || !CurrentCharacter) return false;
+	const target = CurrentCharacter;
+	if (!target.IsPlayer() && !target.DOGS) return false;
+	const groupName = item.Asset?.Group?.Name as AssetGroupItemName | undefined;
+	if (!groupName) return false;
+	if (!isDeviousLock(item, target)) return false;
+
+	const settings = getPadlockSettings(target, groupName);
+	if (!settings) return false;
+
+	const expectedBaseLock = lockType === "owner" ? BasePadlock.OWNER : BasePadlock.LOVERS;
+	if (item.Property?.LockedBy !== expectedBaseLock && settings.baseLock !== expectedBaseLock) {
+		return false;
+	}
+
+	return hasKeyToPadlock(groupName, Player, target);
 }
 
 function isGroupProtectedFromCheatButtons(
@@ -489,6 +453,32 @@ function hasPreventCheatButtonsActive(target: Character = Player): boolean {
 	return false;
 }
 
+function hasPreventCheatCommandsActive(target: Character = Player): boolean {
+	if (!target) return false;
+	if (target.IsPlayer()) {
+		if (!modStorage.deviousPadlock?.state || deviousPadlockTriggerCooldown.state) return false;
+		const itemGroups = modStorage.deviousPadlock.itemGroups;
+		if (!itemGroups) return false;
+		for (const rawGroup of Object.keys(itemGroups)) {
+			const groupName = rawGroup as AssetGroupItemName;
+			if (getPadlockSettings(Player, groupName)?.preventCheatCommands) {
+				return true;
+			}
+		}
+		return false;
+	}
+	if (!target.DOGS?.deviousPadlock?.state) return false;
+	const remoteGroups = target.DOGS.deviousPadlock.itemGroups;
+	if (!remoteGroups) return false;
+	for (const rawGroup of Object.keys(remoteGroups)) {
+		const groupName = rawGroup as AssetGroupItemName;
+		if (getPadlockSettings(target, groupName)?.preventCheatCommands) {
+			return true;
+		}
+	}
+	return false;
+}
+
 function isExternalBypassContext(): boolean {
 	return (
 		dogsInternalActionDepth === 0 &&
@@ -497,22 +487,68 @@ function isExternalBypassContext(): boolean {
 	);
 }
 
-function notifyCheatBypassAttempt(actionLabel: string, target: Character = Player): void {
+const CHEAT_BYPASS_TAUNTS_OTHER = [
+	(actor: string, victim: string) => `${actor} tried to hack ${victim}'s devious padlock — nice try, cheater, better luck next time!`,
+	(actor: string, victim: string) => `${actor} tried to break open ${victim}'s devious padlock, but it just laughed in their face. Pathetic.`,
+	(actor: string, victim: string) => `${actor} tried to force ${victim}'s devious padlock open — did you really think cheap cheats would work here?`,
+	(actor: string, victim: string) => `${actor} tried to tamper with ${victim}'s devious padlock — hands off, cheater! No key, no mercy.`,
+	(actor: string, victim: string) => `${actor} tried to cheat ${victim}'s devious padlock off, only to fail miserably. Keep dreaming.`,
+	(actor: string, victim: string) => `${actor} tried to pick ${victim}'s devious padlock with dirty tricks — denied! Stay mad.`
+] as const;
+
+const CHEAT_BYPASS_TAUNTS_SELF = [
+	(actor: string) => `${actor} tried to hack their own devious padlock — nice try, cheater, you're not going anywhere!`,
+	(actor: string) => `${actor} tried to break open their devious padlock, but it snapped shut even tighter. Pathetic.`,
+	(actor: string) => `${actor} tried to cheat their way out of a devious padlock — did you really think it would be that easy?`,
+	(actor: string) => `${actor} tried to tamper with their devious padlock — denied! Be a good captive and stay locked.`,
+	(actor: string) => `${actor} tried to force their devious padlock open with dirty tricks, only to fail miserably.`
+] as const;
+
+const CHEAT_COMMAND_TAUNTS = [
+	(actor: string, cmd: string) => `${actor} tried to cheat their way out with ${cmd} — nice try, you're staying right where you belong!`,
+	(actor: string, cmd: string) => `${actor} tried to hack the devious padlock using ${cmd}, only to get mocked by the lock. Pathetic.`,
+	(actor: string, cmd: string) => `${actor} tried using ${cmd} to escape a devious padlock — did you really think cheap tricks would save you?`,
+	(actor: string, cmd: string) => `${actor} tried to sneak out with ${cmd} — denied! No key, no escape.`,
+	(actor: string, cmd: string) => `${actor} tried to cheat with ${cmd}, but the devious padlock laughed in their face.`
+] as const;
+
+function pickRandomTaunt<T>(taunts: readonly T[]): T {
+	return taunts[Math.floor(Math.random() * taunts.length)];
+}
+
+function notifyCheatBypassAttempt(_actionLabel: string, target: Character = Player): void {
 	const now = Date.now();
 	// Throttle notifications so rapid clicks or batch mod loops never trigger ErrorRateLimited
 	if (now - lastCheatBypassNoticeTime < 4000) return;
 	lastCheatBypassNoticeTime = now;
 	if (ServerPlayerIsInChatRoom()) {
+		const actor = getNickname(Player);
 		if (target.IsPlayer()) {
-			messagesManager.sendAction(
-				`${getNickname(Player)} tried to bypass a devious padlock (${actionLabel})`
-			);
+			messagesManager.sendAction(pickRandomTaunt(CHEAT_BYPASS_TAUNTS_SELF)(actor));
 		} else {
-			messagesManager.sendAction(
-				`${getNickname(Player)} tried to bypass ${getNickname(target)}'s devious padlock (${actionLabel})`
-			);
+			messagesManager.sendAction(pickRandomTaunt(CHEAT_BYPASS_TAUNTS_OTHER)(actor, getNickname(target)));
 		}
 	}
+}
+
+function checkAndBlockCheatCommand(rawMessage: unknown): boolean {
+	if (typeof rawMessage !== "string") return false;
+	if (!hasPreventCheatCommandsActive(Player)) return false;
+
+	const trimmed = rawMessage.trim().toLowerCase();
+	if (!trimmed.startsWith("/")) return false;
+
+	const commandWord = trimmed.split(/\s+/)[0];
+	if (!KNOWN_CHEAT_COMMANDS.includes(commandWord)) return false;
+
+	const now = Date.now();
+	if (now - lastCheatBypassNoticeTime >= 1500) {
+		lastCheatBypassNoticeTime = now;
+		if (ServerPlayerIsInChatRoom()) {
+			messagesManager.sendAction(pickRandomTaunt(CHEAT_COMMAND_TAUNTS)(getNickname(Player), commandWord));
+		}
+	}
+	return true;
 }
 
 function resolveCharacterFromUpdatePayload(data: Record<string, unknown>): Character | null {
@@ -2369,19 +2405,17 @@ export async function loadDeviousPadlock(): Promise<void> {
 		return next(args);
 	});
 
-	// Block force-leave (/quit) mod buttons when the player is not allowed to leave the room
+	// Block force-leave (/leave, /quit, mod buttons) whenever the player is not allowed to leave the room
 	safeHookOptional("ChatRoomLeave", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
 		const chatRoomCanLeaveFn = (window as unknown as { ChatRoomCanLeave?: () => boolean }).ChatRoomCanLeave;
-		const recentUserClick = Date.now() - lastTrustedUserClickTime < 500;
 		if (
 			ServerPlayerIsInChatRoom() &&
-			recentUserClick &&
 			isExternalBypassContext() &&
-			hasPreventCheatButtonsActive(Player) &&
+			(hasPreventCheatButtonsActive(Player) || hasPreventCheatCommandsActive(Player)) &&
 			typeof chatRoomCanLeaveFn === "function" &&
 			!chatRoomCanLeaveFn()
 		) {
-			notifyCheatBypassAttempt("force-leave button", Player);
+			notifyCheatBypassAttempt("force-leave", Player);
 			return;
 		}
 		return next(args);
@@ -2674,40 +2708,42 @@ export async function loadDeviousPadlock(): Promise<void> {
 		return next(args);
 	});
 
-	hookFunction("CommandExecute", HookPriority.ADD_BEHAVIOR, (args, next) => {
-		if (modStorage.deviousPadlock.itemGroups === undefined || Object.keys(modStorage.deviousPadlock.itemGroups).length === 0) return next(args);
-		for (const _itemGroup in modStorage.deviousPadlock.itemGroups ?? {}) {
-			const itemGroup = _itemGroup as AssetGroupItemName;
-			if (getPadlockSettings(Player, itemGroup)?.preventCheatCommands) {
-				break;
-			} else {
-				const len = Object.keys(modStorage.deviousPadlock.itemGroups!).length;
-				if (itemGroup === Object.keys(modStorage.deviousPadlock.itemGroups!)[len - 1]) {
-					return next(args);
-				}
-			}
+	// Intercept chat commands early (before cheat mods hooking ChatRoomSendChat or CommandExecute can fire)
+	safeHookOptional("ChatRoomSendChat", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
+		const inputEl = document.getElementById("InputChat") as HTMLInputElement | HTMLTextAreaElement | null;
+		if (inputEl && checkAndBlockCheatCommand(inputEl.value)) {
+			inputEl.value = "";
+			return;
 		}
-		const command = args[0].toLowerCase().trim();
-		const commandWord = command.split(/\s+/)[0];
-		let prevent = false;
-		KNOWN_CHEAT_COMMANDS.forEach((c) => {
-			if (commandWord === c) {
-				messagesManager.sendAction(
-					`${getNickname(Player)} tried to use cheat command ${c}`
-				);
-				return prevent = true;
-			}
-		});
-		if (prevent) return false;
+		return next(args);
+	});
+
+	hookFunction("CommandExecute", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
+		if (checkAndBlockCheatCommand(args[0])) {
+			return false;
+		}
 		return next(args);
 	});
 
 	// Intercept outgoing ServerSend packets to:
-	// 1) Block direct mod bypasses (e.g. BCC sending ChatRoomCharacterItemUpdate / ChatRoomCharacterUpdate directly)
+	// 1) Block direct mod bypasses (e.g. BCC sending ChatRoomLeave / ChatRoomCharacterItemUpdate / ChatRoomCharacterUpdate directly)
 	// 2) Replace DeviousPadlock asset references in chat actions with plain text for non-DOGS players
 	hookFunction("ServerSend", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
 		try {
 			const [command, data] = args as [string, unknown];
+
+			if (isExternalBypassContext() && command === "ChatRoomLeave") {
+				const chatRoomCanLeaveFn = (window as unknown as { ChatRoomCanLeave?: () => boolean }).ChatRoomCanLeave;
+				if (
+					ServerPlayerIsInChatRoom() &&
+					(hasPreventCheatButtonsActive(Player) || hasPreventCheatCommandsActive(Player)) &&
+					typeof chatRoomCanLeaveFn === "function" &&
+					!chatRoomCanLeaveFn()
+				) {
+					notifyCheatBypassAttempt("force-leave packet", Player);
+					return;
+				}
+			}
 
 			if (isExternalBypassContext() && CommonIsObject(data)) {
 				const payload = data as Record<string, unknown>;
