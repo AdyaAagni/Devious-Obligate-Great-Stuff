@@ -79,6 +79,7 @@ export interface DeviousPadlockSettings {
 	item: SavedItem
 	owner: number
 	lockTag?: string
+	lockedAt?: string
 	baseLock?: BasePadlock
 	minimumRole?: KeyHolderMinimumRole
 	memberNumbers?: number[]
@@ -91,6 +92,8 @@ export interface DeviousPadlockSettings {
 		hash: string
 	}
 }
+
+export type SyncablePadlockConfig = Omit<DeviousPadlockSettings, "item" | "owner" | "lockTag" | "lockedAt">;
 
 let deviousPadlockTriggerCooldown: {
 	count: number,
@@ -128,6 +131,65 @@ export function runDogsInternalAction<T>(fn: () => T): T {
 	} finally {
 		dogsInternalActionDepth--;
 	}
+}
+
+/**
+ * Returns true if the local player currently has at least one active Devious Padlock stored.
+ */
+export function hasActiveDeviousPadlocksOnPlayer(): boolean {
+	const itemGroups = modStorage.deviousPadlock?.itemGroups;
+	if (!itemGroups) return false;
+	return Object.keys(itemGroups).length > 0;
+}
+
+/**
+ * Returns true when optional Immersive Mode is enabled and actively locking the main DOGS toggle
+ * because the player is currently wearing at least one Devious Padlock.
+ */
+export function isImmersiveLockActive(): boolean {
+	return (
+		Boolean(modStorage.deviousPadlock?.state) &&
+		Boolean(modStorage.deviousPadlock?.immersive) &&
+		hasActiveDeviousPadlocksOnPlayer()
+	);
+}
+
+/**
+ * Determines whether the given actor is allowed to edit the Member Numbers whitelist on a padlock.
+ * Restricted strictly to the lock owner on every Base Lock (and the wearer's Owner on OwnerPadlocks).
+ */
+export function canManageMemberNumbers(
+	actor: Character,
+	wearer: Character,
+	padlockOwner: number,
+	baseLock?: BasePadlock
+): boolean {
+	if (actor.MemberNumber === padlockOwner) return true;
+	if (baseLock === BasePadlock.OWNER && wearer.IsOwnedByCharacter(actor)) return true;
+	return false;
+}
+
+/**
+ * Checks whether the local player is allowed to bypass Bondage Club's OwnerPadlock/LoversPadlock
+ * interaction block on a worn item (e.g. opening a Chastity Belt) because they hold a valid DOGS key.
+ * Never bypasses items that are intrinsically OwnerOnly/LoverOnly themselves.
+ */
+function canBypassBaseLockRestrictionForItem(
+	item: Item | null | undefined,
+	lockType: "owner" | "lover"
+): boolean {
+	if (!item?.Asset) return false;
+	if (lockType === "owner" && item.Asset.OwnerOnly) return false;
+	if (lockType === "lover" && item.Asset.LoverOnly) return false;
+
+	const target = CurrentCharacter;
+	if (!target || (!target.IsPlayer() && !target.DOGS)) return false;
+	const groupName = item.Asset.Group?.Name as AssetGroupItemName | undefined;
+	if (!groupName) return false;
+	if (InventoryGet(target, groupName) !== item) return false;
+	if (!isDeviousLock(item, target)) return false;
+
+	return hasKeyToPadlock(groupName, Player, target);
 }
 
 let goldenDogsBadgeCanvas: HTMLCanvasElement | null = null;
@@ -237,7 +299,7 @@ function renderTintedDogsBadgeCanvas(
 }
 
 /**
- * Checks whether a remote player's DOGS version is older than the current Experimental 1.02 release.
+ * Checks whether a remote player's DOGS version is older than the current stable release (Experimental 1.02).
  */
 function isOutdatedDogsVersion(version: unknown): boolean {
 	if (typeof version !== "string") return true;
@@ -925,6 +987,7 @@ export function registerDeviousPadlockInModStorage(group: AssetGroupItemName, ow
 		item: getSavedItemData(currentItem),
 		owner: ownerId,
 		lockTag: HONEST_LOCK_MARKER,
+		lockedAt: new Date().toISOString()
 	};
 	const lockedBy = currentItem?.Property?.LockedBy;
 	if (lockedBy && lockedBy !== BasePadlock.EXCLUSIVE && Object.values(BasePadlock).includes(lockedBy as BasePadlock)) {
@@ -1253,7 +1316,8 @@ export function getPadlockSettings(target: Character, groupName: AssetGroupItemN
 				...getSyncConfigOfItemGroup(target, groupName),
 				item: entry.item,
 				owner: entry.owner,
-				lockTag: entry.lockTag
+				lockTag: entry.lockTag,
+				lockedAt: entry.lockedAt
 			};
 		}
 		return entry;
@@ -1265,7 +1329,8 @@ export function getPadlockSettings(target: Character, groupName: AssetGroupItemN
 			...getSyncConfigOfItemGroup(target, groupName),
 			item: remoteEntry.item,
 			owner: remoteEntry.owner,
-			lockTag: remoteEntry.lockTag
+			lockTag: remoteEntry.lockTag,
+			lockedAt: remoteEntry.lockedAt
 		};
 	}
 	return remoteEntry;
@@ -1319,9 +1384,6 @@ export async function validatePadlockSettingsUpdate(from: Character, settings: D
 	if (settings.minimumRole !== undefined && canSetKeyHolderMinimumRole(from, Player, settings.minimumRole)) {
 		data.minimumRole = settings.minimumRole;
 	}
-	if (settings.memberNumbers !== undefined) {
-		data.memberNumbers = sanitizeMemberNumbers(settings.memberNumbers);
-	}
 	if (settings.unlockTime !== undefined) {
 		data.unlockTime = settings.unlockTime.trim();
 	}
@@ -1352,16 +1414,20 @@ export async function validatePadlockSettingsUpdate(from: Character, settings: D
 	if (data.baseLock !== undefined || data.minimumRole !== undefined) {
 		data.minimumRole = basePadlockMinimumRole(baseLock, data.minimumRole ?? currentPadlockSettings.minimumRole);
 	}
-	if (baseLock !== BasePadlock.EXCLUSIVE && (data.baseLock !== undefined || settings.memberNumbers !== undefined)) {
-		data.memberNumbers = [];
+	// Member Numbers are now allowed on ALL Base Locks, but only the lock owner (or wearer's Owner on OwnerPadlock) may modify them.
+	if (
+		settings.memberNumbers !== undefined &&
+		canManageMemberNumbers(from, Player, padlockOwner, baseLock)
+	) {
+		data.memberNumbers = sanitizeMemberNumbers(settings.memberNumbers);
 	}
 	return { valid: true, data };
 }
 
 async function buildValidatedSyncConfig(
 	validated: DeviousPadlockUpdateData
-): Promise<Omit<DeviousPadlockSettings, "item" | "owner" | "lockTag">> {
-	const syncConfig: Omit<DeviousPadlockSettings, "item" | "owner" | "lockTag"> = {};
+): Promise<SyncablePadlockConfig> {
+	const syncConfig: SyncablePadlockConfig = {};
 	if (validated.baseLock !== undefined) syncConfig.baseLock = validated.baseLock;
 	if (validated.minimumRole !== undefined) syncConfig.minimumRole = validated.minimumRole;
 	if (validated.memberNumbers !== undefined) syncConfig.memberNumbers = sanitizeMemberNumbers(validated.memberNumbers);
@@ -1790,7 +1856,7 @@ function applyEffectiveBaseLockToPadlock(groupName: AssetGroupItemName): boolean
 
 export function syncPadlockConfigurationWithItemGroups(
 	groupNames: AssetGroupItemName[],
-	config: Omit<DeviousPadlockSettings, "item" | "owner" | "lockTag">,
+	config: SyncablePadlockConfig,
 	push = true
 ) {
 	const uniqueGroupNames = [...new Set(groupNames)].filter((g) => Boolean(modStorage.deviousPadlock?.itemGroups?.[g]));
@@ -1838,7 +1904,7 @@ export function isItemGroupSynced(target: Character, groupName: AssetGroupItemNa
 	return target.DOGS.deviousPadlock.synced.some((config) => config.groupNames?.includes(groupName));
 }
 
-export function getSyncConfigOfItemGroup(target: Character, groupName: AssetGroupItemName): Omit<DeviousPadlockSettings, "item" | "owner" | "lockTag"> | null {
+export function getSyncConfigOfItemGroup(target: Character, groupName: AssetGroupItemName): SyncablePadlockConfig | null {
 	if (target.IsPlayer()) {
 		if (!modStorage.deviousPadlock.synced) return null;
 		const config = modStorage.deviousPadlock.synced.find((c) => c.groupNames.includes(groupName));
@@ -1856,7 +1922,7 @@ export function getSyncConfigOfItemGroup(target: Character, groupName: AssetGrou
 export function isItemGroupSyncedWithConfig(
 	target: Character,
 	groupName: AssetGroupItemName,
-	config: Omit<DeviousPadlockSettings, "item" | "owner" | "lockTag">
+	config: SyncablePadlockConfig
 ): boolean {
 	if (target.IsPlayer()) {
 		if (!modStorage.deviousPadlock.synced) return false;
@@ -2040,14 +2106,19 @@ export async function loadDeviousPadlock(): Promise<void> {
 			}
 
 			const groupedByConfig: Array<{
-				config: Omit<DeviousPadlockSettings, "item" | "owner" | "lockTag">;
+				config: SyncablePadlockConfig;
 				groups: AssetGroupItemName[];
 			}> = [];
 
 			for (const groupName of data.groupNames) {
+				const existingBefore = getPadlockSettings(Player, groupName);
 				const result = await validatePadlockSettingsUpdate(sender, data.settings, groupName);
 				if (!result.valid) continue;
 				const validatedSyncConfig = await buildValidatedSyncConfig(result.data);
+				// Preserve existing memberNumbers if the sender is not authorized to change memberNumbers on this lock
+				if (validatedSyncConfig.memberNumbers === undefined && existingBefore?.memberNumbers?.length) {
+					validatedSyncConfig.memberNumbers = [...existingBefore.memberNumbers];
+				}
 				const existingBucket = groupedByConfig.find((bucket) => isEqual(bucket.config, validatedSyncConfig));
 				if (existingBucket) {
 					existingBucket.groups.push(groupName);
@@ -2125,6 +2196,24 @@ export async function loadDeviousPadlock(): Promise<void> {
 		return next(args);
 	});
 
+	// Allow authorized DOGS keyholders (e.g. Member Numbers on OwnerPadlock / LoversPadlock) to open & configure
+	// locked items like Chastity Belts, while non-DOGS players remain natively blocked by Bondage Club.
+	safeHookOptional("InventoryOwnerOnlyItem", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
+		const item = args[0] as Item | undefined;
+		if (canBypassBaseLockRestrictionForItem(item, "owner")) {
+			return false;
+		}
+		return next(args);
+	});
+
+	safeHookOptional("InventoryLoverOnlyItem", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
+		const item = args[0] as Item | undefined;
+		if (canBypassBaseLockRestrictionForItem(item, "lover")) {
+			return false;
+		}
+		return next(args);
+	});
+
 	hookFunction("InventoryUnlock", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
 		const [target, itemOrGroupName] = args;
 		const item = typeof itemOrGroupName === "string" ? InventoryGet(target, itemOrGroupName) : itemOrGroupName;
@@ -2150,7 +2239,7 @@ export async function loadDeviousPadlock(): Promise<void> {
 				const groupName = item.Asset.Group.Name as AssetGroupItemName;
 				if (
 					modStorage.deviousPadlock?.itemGroups?.[groupName] &&
-					hasKeyToPadlock(groupName, Player, Player)
+					(hasKeyToPadlock(groupName, Player, Player) || safewordActiveDepth > 0)
 				) {
 					delete modStorage.deviousPadlock.itemGroups[groupName];
 					unsyncItemGroups([groupName], false);
