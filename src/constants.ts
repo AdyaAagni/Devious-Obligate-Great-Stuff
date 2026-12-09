@@ -4,7 +4,7 @@ export const KNOWN_CHEAT_COMMANDS = [
     "/removecollar", "/resetdifficulty", "/safeworditem", "/solidity", "/unlock", "/untie",
     // Additional cheat / escape commands used by mods like BCC, UltraBC, etc.
     "/free", "/freeme", "/unrestrain", "/unbind", "/unleash", "/unleashme",
-    "/strip", "/naked", "/clear", "/clearlocks", "/clearitems", "/removeall", "/removeitem",
+    "/strip", "/naked", "/undress", "/appearance", "/clear", "/clearlocks", "/clearitems", "/removeall", "/removeitem",
     "/bcc", "/ubc", "/ultrabc", "/cheat", "/escape", "/hack", "/break", "/picklock", "/lockpick",
     "/openlock", "/forcelock", "/forceunlock", "/removelocks", "/unlockall", "/releaseall",
     "/leaveroom", "/forceleave", "/kickself", "/rejoin", "/lobby", "/mainhall", "/disconnect",
