@@ -10363,17 +10363,22 @@ One of mods you are using is using an old version of SDK. It will work for now b
     }
   }
   function canBypassBaseLockRestrictionForItem(item, lockType) {
-    if (!item || !CurrentCharacter) return false;
-    const target = CurrentCharacter;
-    if (!target.IsPlayer() && !target.DOGS) return false;
-    const groupName = item.Asset?.Group?.Name;
+    if (!item) return false;
+    const target = CurrentCharacter ?? Player;
+    if (!target || !target.IsPlayer() && !target.DOGS) return false;
+    const groupName = resolvePadlockGroupName(target, item);
     if (!groupName) return false;
-    if (!isDeviousLock(item, target)) return false;
+    if (!isDeviousPadlockOrLockedItem(item, target)) return false;
     const settings = getPadlockSettings(target, groupName);
     if (!settings) return false;
     const expectedBaseLock = lockType === "owner" ? "OwnerPadlock" /* OWNER */ : "LoversPadlock" /* LOVERS */;
-    if (item.Property?.LockedBy !== expectedBaseLock && settings.baseLock !== expectedBaseLock) {
+    const wornItem = item.Asset?.IsLock ? InventoryGet(target, groupName) : item;
+    const matchesExpectedBaseLock = wornItem?.Property?.LockedBy === expectedBaseLock || settings.baseLock === expectedBaseLock || item.Asset?.IsLock && item.Asset?.Name === expectedBaseLock;
+    if (!matchesExpectedBaseLock) {
       return false;
+    }
+    if (item.Asset?.IsLock) {
+      return canUnlockPadlock(groupName, Player, target);
     }
     return hasKeyToPadlock(groupName, Player, target);
   }
@@ -12470,7 +12475,8 @@ One of mods you are using is using an old version of SDK. It will work for now b
       }
       return next(args);
     });
-    safeHookOptional("DialogCanUnlock", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
+    const TOP_HOOK_PRIORITY = HookPriority.TOP ?? HookPriority.OVERRIDE_BEHAVIOR + 1;
+    safeHookOptional("DialogCanUnlock", TOP_HOOK_PRIORITY, (args, next) => {
       const [target, item] = args;
       const itemGroupName = resolvePadlockGroupName(target, item);
       if (target && itemGroupName && isDeviousPadlockOrLockedItem(item, target) && (target.IsPlayer() || target.DOGS)) {
@@ -12485,6 +12491,52 @@ One of mods you are using is using an old version of SDK. It will work for now b
           if (isGroupProtectedNow(itemGroupName, target)) {
             return false;
           }
+        }
+      }
+      return next(args);
+    });
+    [
+      "ExtendedItemRequirementCheckMessage",
+      "ExtendedItemRequirementCheckMessageMemo",
+      "ExtendedItemValidate",
+      "TypedItemValidate",
+      "ModularItemValidate",
+      "VibratingItemValidate",
+      "VariableHeightValidate",
+      "TextItemValidate",
+      "NoArchValidate"
+    ].forEach((fnName) => {
+      safeHookOptional(fnName, HookPriority.ADD_BEHAVIOR, (args, next) => {
+        extendedItemStateCheckDepth++;
+        try {
+          return next(args);
+        } finally {
+          extendedItemStateCheckDepth--;
+        }
+      });
+    });
+    safeHookOptional("InventoryOwnerOnlyItem", TOP_HOOK_PRIORITY, (args, next) => {
+      const item = args[0];
+      if (canBypassBaseLockRestrictionForItem(item, "owner")) {
+        return false;
+      }
+      return next(args);
+    });
+    safeHookOptional("InventoryLoverOnlyItem", TOP_HOOK_PRIORITY, (args, next) => {
+      const item = args[0];
+      if (canBypassBaseLockRestrictionForItem(item, "lover")) {
+        return false;
+      }
+      return next(args);
+    });
+    safeHookOptional("DialogIsLover", TOP_HOOK_PRIORITY, (args, next) => {
+      const target = args[0] ?? CurrentCharacter;
+      const focusGroup = target?.FocusGroup?.Name;
+      if (target && focusGroup && (target.IsPlayer() || target.DOGS)) {
+        const wornItem = InventoryGet(target, focusGroup);
+        const settings = getPadlockSettings(target, focusGroup);
+        if (settings && wornItem && isDeviousLock(wornItem, target) && (wornItem.Property?.LockedBy === "LoversPadlock" /* LOVERS */ || settings.baseLock === "LoversPadlock" /* LOVERS */) && canUnlockPadlock(focusGroup, Player, target)) {
+          return true;
         }
       }
       return next(args);
