@@ -117,6 +117,7 @@ let dogsInternalActionDepth = 0;
 let safewordActiveDepth = 0;
 let remoteSyncDepth = 0;
 let ownershipCeremonyDepth = 0;
+let extendedItemStateCheckDepth = 0;
 let lastCheatBypassNoticeTime = 0;
 let lastItemTamperNoticeTime = 0;
 let legitLeashLeaveUntil = 0;
@@ -503,6 +504,42 @@ function canBypassBaseLockRestrictionForItem(
 	}
 
 	return hasKeyToPadlock(groupName, Player, target);
+}
+
+/**
+ * Returns true when Bondage Club is checking permissions to edit the state/options of a
+ * locked item (e.g. inside the "Use" extended item screen, Tighten/Loosen, or Color)
+ * rather than checking whether the player is allowed to unlock/remove the padlock itself.
+ */
+function isConfiguringLockedItemState(
+	target: Character | null | undefined,
+	item: Item | null | undefined
+): boolean {
+	if (!target || !item || item.Asset?.IsLock) return false;
+	if (extendedItemStateCheckDepth > 0) return true;
+
+	const itemGroupName = item.Asset?.Group?.Name;
+	if (!itemGroupName) return false;
+
+	if (
+		DialogFocusItem != null &&
+		!DialogFocusItem.Asset?.IsLock &&
+		DialogFocusItem.Asset?.Group?.Name === itemGroupName &&
+		CurrentCharacter?.MemberNumber === target.MemberNumber
+	) {
+		return true;
+	}
+
+	const menuMode = (window as unknown as { DialogMenuMode?: string }).DialogMenuMode;
+	if (
+		(menuMode === "extended" || menuMode === "tighten" || menuMode === "color") &&
+		CurrentCharacter?.MemberNumber === target.MemberNumber &&
+		CurrentCharacter?.FocusGroup?.Name === itemGroupName
+	) {
+		return true;
+	}
+
+	return false;
 }
 
 function isGroupProtectedFromCheatButtons(
@@ -3193,12 +3230,18 @@ export async function loadDeviousPadlock(): Promise<void> {
 		if (itemGroupName && isDeviousLock(item, target) && (target.IsPlayer() || target.DOGS)) {
 			const settings = getPadlockSettings(target, itemGroupName);
 			if (!settings) return next(args);
+			if (isConfiguringLockedItemState(target, item)) {
+				return hasKeyToPadlock(itemGroupName, Player, target);
+			}
 			return canUnlockPadlock(itemGroupName, Player, target);
 		}
 		return next(args);
 	});
 
-	// Strict OVERRIDE_BEHAVIOR unlock block ONLY when preventCheatButtons (or an active cheat command guard) is enabled on this slot
+	// Strict OVERRIDE_BEHAVIOR hook:
+	// 1) Grants state-editing access inside Extended Item screens for authorized keyholders (incl. Member Numbers on Owner/Lovers locks)
+	// 2) Grants unlock access for authorized unlockers (so other mods cannot wrongly block valid DOGS keyholders)
+	// 3) Strictly blocks unauthorized unlock when preventCheatButtons (or an active cheat command guard) is enabled on this slot
 	safeHookOptional("DialogCanUnlock", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
 		const [target, item] = args;
 		const itemGroupName = item?.Asset?.Group?.Name as AssetGroupItemName | undefined;
@@ -3206,11 +3249,44 @@ export async function loadDeviousPadlock(): Promise<void> {
 			target &&
 			itemGroupName &&
 			isDeviousLock(item, target) &&
-			isGroupProtectedNow(itemGroupName, target)
+			(target.IsPlayer() || target.DOGS)
 		) {
-			return false;
+			const settings = getPadlockSettings(target, itemGroupName);
+			if (settings) {
+				if (isConfiguringLockedItemState(target, item) && hasKeyToPadlock(itemGroupName, Player, target)) {
+					return true;
+				}
+				if (canUnlockPadlock(itemGroupName, Player, target)) {
+					return true;
+				}
+				if (isGroupProtectedNow(itemGroupName, target)) {
+					return false;
+				}
+			}
 		}
 		return next(args);
+	});
+
+	// Track Extended Item validation calls so DialogCanUnlock knows BC is checking item state editing, not padlock removal
+	[
+		"ExtendedItemRequirementCheckMessage",
+		"ExtendedItemRequirementCheckMessageMemo",
+		"ExtendedItemValidate",
+		"TypedItemValidate",
+		"ModularItemValidate",
+		"VibratingItemValidate",
+		"VariableHeightValidate",
+		"TextItemValidate",
+		"NoArchValidate"
+	].forEach((fnName) => {
+		safeHookOptional(fnName, HookPriority.ADD_BEHAVIOR, (args, next) => {
+			extendedItemStateCheckDepth++;
+			try {
+				return next(args);
+			} finally {
+				extendedItemStateCheckDepth--;
+			}
+		});
 	});
 
 	// Allow authorized DOGS keyholders (e.g. Member Numbers on OwnerPadlock / LoversPadlock) to open & configure
