@@ -16,7 +16,7 @@ export class MainSubscreen extends BaseSubscreen {
     private activeModalOverlay: HTMLElement | null = null;
 
     public get name(): string {
-        return "Devious Obligate Good Stuff";
+        return "Devious Obligate Great Stuff";
     }
 
     private closeCleanupModal(): void {
@@ -231,6 +231,7 @@ export class MainSubscreen extends BaseSubscreen {
             onChange() {
                 modStorage.misc ??= {};
                 modStorage.misc.showRoomIndicator = !(modStorage.misc.showRoomIndicator ?? true);
+                syncStorage();
             }
         });
 
