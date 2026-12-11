@@ -23,6 +23,13 @@ export const remoteControlControllers: number[] = [];
 // Prevents duplicate remoteControlUpdate requests if the user double-clicks Back/Exit
 let isSendingRemoteControlUpdate: boolean = false;
 
+export enum RemoteConnectMinimumRole {
+	FRIEND = 0,
+	WHITELIST = 1,
+	LOVER = 2,
+	OWNER = 3
+}
+
 interface RemoteItemSnapshot {
 	assetName: string;
 	displayName: string;
