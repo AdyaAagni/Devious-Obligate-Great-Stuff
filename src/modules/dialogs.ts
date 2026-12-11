@@ -1,10 +1,11 @@
 import { MOD_DATA } from "zois-core";
-import { hookFunction, HookPriority } from "zois-core/mod-sdk";
+import { HookPriority } from "zois-core/mod-sdk";
+import { safeHookOptional } from "./safeHook";
 import { modStorage, syncStorage } from "./storage";
 import { getPadlocksAmount, isDeviousLock, runDogsInternalAction } from "./deviousPadlock";
 
 export function loadDialogs() {
-    hookFunction("CharacterBuildDialog", HookPriority.OBSERVE, (args, next) => {
+    safeHookOptional("CharacterBuildDialog", HookPriority.OBSERVE, (args, next) => {
         if (args[0].AccountName !== "NPC_MagicSchoolLaboratory_Teacher") return next(args);
         next(args);
         const price = getPadlocksAmount(Player) * 750;
@@ -42,7 +43,7 @@ export function loadDialogs() {
         );
     });
 
-    hookFunction("DialogPrerequisite", HookPriority.OBSERVE, (args, next) => {
+    safeHookOptional("DialogPrerequisite", HookPriority.OBSERVE, (args, next) => {
         if (!args[0]?.Prerequisite?.startsWith(`${MOD_DATA.name}_`)) return next(args);
         switch (args[0].Prerequisite.replace(`${MOD_DATA.name}_`, "")) {
             case "PlayerHasMoney": {
@@ -58,7 +59,7 @@ export function loadDialogs() {
         }
     });
 
-    hookFunction("CommonDynamicFunctionParams", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
+    safeHookOptional("CommonDynamicFunctionParams", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
         if (!args[0]?.startsWith(`${MOD_DATA.name}_`)) return next(args);
         if (CurrentCharacter?.ID !== MagicSchoolLaboratoryTeacher?.ID) return next(args);
         switch (args[0].replace(`${MOD_DATA.name}_`, "")) {
@@ -91,7 +92,7 @@ export function loadDialogs() {
     });
 
     // Every time MagicSchoolLaboratory loads we reload dialog
-    hookFunction("MagicSchoolLaboratoryLoad", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
+    safeHookOptional("MagicSchoolLaboratoryLoad", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
         if (MagicSchoolLaboratoryTeacher) {
             CharacterLoadCSVDialog(MagicSchoolLaboratoryTeacher);
         }
