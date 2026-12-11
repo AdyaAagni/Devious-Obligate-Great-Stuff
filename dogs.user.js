@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         DOGS (Experimental 1.03)
+// @name         DOGS (Experimental 1.04)
 // @namespace    https://www.bondageprojects.com/
-// @version      Experimental 1.03
-// @description  Loads DOGS (Experimental 1.03) for Bondage Club
+// @version      Experimental 1.04
+// @description  Loads DOGS (Experimental 1.04) for Bondage Club
 // @author       AdyaAagni
 // @match        https://bondageprojects.elementfx.com/*
 // @match        https://www.bondageprojects.elementfx.com/*
