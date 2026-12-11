@@ -16,10 +16,19 @@ import { getText } from "zois-core/localization";
 import changelog from "../changelog.json";
 import { showChangelogModal } from "zois-core/changelogs";
 
-const MOD_VERSION = "Experimental 1.03";
+const MOD_VERSION = "Experimental 1.04-beta";
 const MY_GITHUB_REPO_URL = "https://github.com/AdyaAagni/Devious-Obligate-Great-Stuff";
 
 const CHANGELOG_ENTRIES: Array<{ title: string; items: string[] }> = [
+    {
+        title: "Experimental 1.04-beta",
+        items: [
+            "Fixed a conflict where authorized Remote Control (/connect) updates could be blocked or reverted by the anti-cheat system.",
+            "Fixed Magic School Rescue lock removal when anti-cheat protection is enabled.",
+            "Fixed misaligned click hitboxes in the Padlock Syncing tab so all body zones select accurately.",
+            "Improved performance by removing unnecessary background cloning and unused event listeners, and updated outdated UI texts and links."
+        ]
+    },
     {
         title: "Experimental 1.03",
         items: [
@@ -276,7 +285,7 @@ function patchChangelogModal(root: Node): void {
     if (modalBox.dataset.dogsCustomChangelog === "true") return;
     modalBox.dataset.dogsCustomChangelog = "true";
 
-    // Remove the extra "v" in "vExperimental 1.03" inside the modal header
+    // Remove the extra "v" in "vExperimental 1.04-beta" inside the modal header
     const walker = document.createTreeWalker(headerEl, NodeFilter.SHOW_TEXT);
     let textNode = walker.nextNode();
     while (textNode) {
@@ -363,7 +372,7 @@ bootstrap({
     localization: {
         locales: {
             default: "en",
-            supported: ["en", "ru"]
+            supported: ["en"]
         },
         translationsFolderPath: IS_DEV ? "http://localhost:8000/localization" : "https://adyaaagni.github.io/Devious-Obligate-Great-Stuff/localization"
     },
