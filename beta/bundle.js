@@ -8206,7 +8206,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
     generalKeyDownListener = null;
     syncingClickListener = null;
     memberNumberInputElement = null;
-    canEdit = () => this.itemGroupName === void 0 || hasKeyToPadlock(this.itemGroupName, Player, this.target) || this.combinationToUnlock.isCorrect;
+    canEdit = () => this.itemGroupName === void 0 || canUnlockPadlock(this.itemGroupName, Player, this.target) || this.combinationToUnlock.isCorrect;
     // Member Numbers can be edited on ALL Base Locks, but only by the lock owner (or wearer's Owner on OwnerPadlock).
     canEditMemberNumbers = () => this.mode === "edit-sync-config" || Boolean(this.canEdit()) && canManageMemberNumbers(Player, this.target, this.padlockSettings.owner, this.padlockSettings.baseLock);
     commitPendingMemberNumbers() {
@@ -8270,7 +8270,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
         if (!groupItem) continue;
         if (!group.IsItem()) continue;
         if (!isDeviousLock(groupItem, this.target)) continue;
-        if (!hasKeyToPadlock(group.Name, Player, this.target)) continue;
+        if (!canUnlockPadlock(group.Name, Player, this.target)) continue;
         if (this.syncingSelectedProfile?.padlockSettings?.baseLock !== void 0 && !canUseBasePadlock(Player, this.target, this.padlockSettings.owner, this.syncingSelectedProfile.padlockSettings.baseLock)) continue;
         if (this.syncingSelectedProfile?.padlockSettings?.minimumRole !== void 0 && !canSetKeyHolderMinimumRole(Player, this.target, this.syncingSelectedProfile.padlockSettings.minimumRole)) continue;
         const clickedZone = group.Zone.some(
@@ -9088,8 +9088,8 @@ One of mods you are using is using an old version of SDK. It will work for now b
                 x: 1e3,
                 y: 450,
                 width: 900,
-                height: 215,
-                text: "Add specific member numbers (or tap players currently in the room) who receive keyholder access to configure this item (and unlock Exclusive Padlocks) \u2014 supported on all Base Locks (including Owner & Lovers locks for DOGS users). Only the lock owner can edit this list.",
+                height: 225,
+                text: "Add specific member numbers (or tap players currently in the room) who receive access to configure this item \u2014 supported on all Base Locks for DOGS users. On Exclusive Padlocks they can also unlock the padlock; on Owner & Lovers Padlocks they can configure locked items (like Chastity Belts) without being able to remove the padlock. Only the lock owner can edit this list.",
                 withBackground: true,
                 padding: 2
               });
@@ -9181,7 +9181,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
                 if (!isDeviousLock(groupItem, this.target)) continue;
                 let borderColor;
                 let fillColor;
-                if (hasKeyToPadlock(group.Name, Player, this.target) && (this.syncingSelectedProfile.padlockSettings.baseLock === void 0 || canUseBasePadlock(Player, this.target, this.padlockSettings.owner, this.syncingSelectedProfile.padlockSettings.baseLock)) && (this.syncingSelectedProfile.padlockSettings.minimumRole === void 0 || canSetKeyHolderMinimumRole(Player, this.target, this.syncingSelectedProfile.padlockSettings.minimumRole))) {
+                if (canUnlockPadlock(group.Name, Player, this.target) && (this.syncingSelectedProfile.padlockSettings.baseLock === void 0 || canUseBasePadlock(Player, this.target, this.padlockSettings.owner, this.syncingSelectedProfile.padlockSettings.baseLock)) && (this.syncingSelectedProfile.padlockSettings.minimumRole === void 0 || canSetKeyHolderMinimumRole(Player, this.target, this.syncingSelectedProfile.padlockSettings.minimumRole))) {
                   if (this.zoneNamesToSync.includes(group.Name)) {
                     borderColor = "#00C9D5" /* TO_SYNC */;
                     fillColor = "#a2faff3f" /* TO_SYNC */;
@@ -9428,7 +9428,15 @@ One of mods you are using is using an old version of SDK. It will work for now b
 
   // src/modules/remoteControl.ts
   var remoteControlIsInteracting = false;
-  var setRemoteControlIsInteracting = (value) => remoteControlIsInteracting = value;
+  var remoteControlTargetMemberNumber = null;
+  var remoteControlTargetOnlineId = null;
+  var setRemoteControlIsInteracting = (value) => {
+    remoteControlIsInteracting = value;
+    if (!value) {
+      remoteControlTargetMemberNumber = null;
+      remoteControlTargetOnlineId = null;
+    }
+  };
   var remoteControlControllers = [];
   var isSendingRemoteControlUpdate = false;
   var RemoteConnectMinimumRole = /* @__PURE__ */ ((RemoteConnectMinimumRole2) => {
@@ -9438,6 +9446,54 @@ One of mods you are using is using an old version of SDK. It will work for now b
     RemoteConnectMinimumRole2[RemoteConnectMinimumRole2["OWNER"] = 3] = "OWNER";
     return RemoteConnectMinimumRole2;
   })(RemoteConnectMinimumRole || {});
+  function snapshotItemSlots(character) {
+    const map = /* @__PURE__ */ new Map();
+    if (!character || !Array.isArray(character.Appearance)) return map;
+    for (const item of character.Appearance) {
+      const group = item?.Asset?.Group;
+      if (!group || !group.IsItem()) continue;
+      map.set(group.Name, {
+        assetName: item.Asset.Name,
+        displayName: smartGetItemName(item),
+        signature: JSON.stringify({
+          name: item.Asset.Name,
+          color: item.Color ?? null,
+          property: ItemPropertiesCompress(item) ?? null,
+          craft: item.Craft ?? null
+        })
+      });
+    }
+    return map;
+  }
+  function formatItemSummaryList(names, maxItems = 4) {
+    if (names.length <= maxItems) return names.join(", ");
+    return `${names.slice(0, maxItems).join(", ")} (+${names.length - maxItems} more)`;
+  }
+  function buildRemoteChangeSummary(beforeItems, afterItems) {
+    const added = [];
+    const removed = [];
+    const changed = [];
+    for (const [groupName, after] of afterItems.entries()) {
+      const before = beforeItems.get(groupName);
+      if (!before) {
+        added.push(after.displayName);
+      } else if (before.assetName !== after.assetName) {
+        changed.push(after.displayName);
+      } else if (before.signature !== after.signature) {
+        changed.push(after.displayName);
+      }
+    }
+    for (const [groupName, before] of beforeItems.entries()) {
+      if (!afterItems.has(groupName)) {
+        removed.push(before.displayName);
+      }
+    }
+    const parts = [];
+    if (added.length > 0) parts.push(`added ${formatItemSummaryList(added)}`);
+    if (removed.length > 0) parts.push(`removed ${formatItemSummaryList(removed)}`);
+    if (changed.length > 0) parts.push(`changed ${formatItemSummaryList(changed)}`);
+    return parts.join("; ");
+  }
   function hasPermissionForRemoteControl(targetId) {
     if (!modStorage.remoteControl.state) return false;
     if (modStorage.remoteControl.connectMinimumRole === 1 /* WHITELIST */) {
@@ -9523,10 +9579,25 @@ One of mods you are using is using an old version of SDK. It will work for now b
           wasChanged: false
         };
       }
+      const beforeFullBundle = JSON.stringify(ServerAppearanceBundle(Player.Appearance));
+      const beforeItems = snapshotItemSlots(Player);
       applyRemoteControlAppearanceUpdate(senderNumber, data.bundle);
-      messagesManager.sendLocal(`<b>${senderName} (${senderNumber})</b> remotely changed your appearance.`);
-      if (modStorage.remoteControl.notifyOthers ?? true) {
-        messagesManager.sendAction(`${getNickname(Player)}'s appearance was remotely changed`);
+      const afterFullBundle = JSON.stringify(ServerAppearanceBundle(Player.Appearance));
+      const afterItems = snapshotItemSlots(Player);
+      const summary = buildRemoteChangeSummary(beforeItems, afterItems);
+      const appearanceActuallyChanged = beforeFullBundle !== afterFullBundle;
+      if (appearanceActuallyChanged) {
+        if (summary) {
+          messagesManager.sendLocal(`<b>${senderName} (${senderNumber})</b> remotely updated your appearance (${summary}).`);
+          if (modStorage.remoteControl.notifyOthers ?? true) {
+            messagesManager.sendAction(`${getNickname(Player)}'s appearance was remotely changed (${summary})`);
+          }
+        } else {
+          messagesManager.sendLocal(`<b>${senderName} (${senderNumber})</b> remotely changed your appearance.`);
+          if (modStorage.remoteControl.notifyOthers ?? true) {
+            messagesManager.sendAction(`${getNickname(Player)}'s appearance was remotely changed`);
+          }
+        }
       }
       const controllerIndex = remoteControlControllers.indexOf(senderNumber);
       if (controllerIndex !== -1) {
@@ -9535,6 +9606,37 @@ One of mods you are using is using an old version of SDK. It will work for now b
       return {
         wasChanged: true
       };
+    });
+    safeHookOptional("ServerSend", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
+      if (remoteControlIsInteracting && remoteControlTargetMemberNumber !== null) {
+        const [command, data] = args;
+        if (CommonIsObject(data)) {
+          const payload = data;
+          if (command === "ChatRoomCharacterItemUpdate" && payload.Target === remoteControlTargetMemberNumber) {
+            return;
+          }
+          if (command === "ChatRoomCharacterUpdate" && (payload.MemberNumber === remoteControlTargetMemberNumber || remoteControlTargetOnlineId !== null && payload.ID === remoteControlTargetOnlineId)) {
+            return;
+          }
+          if (command === "ChatRoomChat" && (payload.Type === "Action" || payload.Type === "Activity")) {
+            const dict = Array.isArray(payload.Dictionary) ? payload.Dictionary : [];
+            const mentionsRemoteTarget = dict.some((entry) => {
+              if (!CommonIsObject(entry)) return false;
+              const rec = entry;
+              return rec.MemberNumber === remoteControlTargetMemberNumber || rec.TargetCharacter === remoteControlTargetMemberNumber || rec.DestinationCharacter === remoteControlTargetMemberNumber;
+            });
+            const mentionsSelfAsTarget = dict.some((entry) => {
+              if (!CommonIsObject(entry)) return false;
+              const rec = entry;
+              return rec.TargetCharacter === Player.MemberNumber || rec.DestinationCharacter === Player.MemberNumber || (rec.Tag === "DestinationCharacter" || rec.Tag === "DestinationCharacterName" || rec.Tag === "TargetCharacter" || rec.Tag === "TargetCharacterName") && rec.MemberNumber === Player.MemberNumber;
+            });
+            if (mentionsRemoteTarget || CurrentCharacter?.MemberNumber === remoteControlTargetMemberNumber && !mentionsSelfAsTarget) {
+              return;
+            }
+          }
+        }
+      }
+      return next(args);
     });
     safeHookOptional("DialogMenuButtonBuild", HookPriority.ADD_BEHAVIOR, (args, next) => {
       next(args);
@@ -9666,6 +9768,8 @@ One of mods you are using is using an old version of SDK. It will work for now b
             Appearance: Array.isArray(response.data.bundle.Appearance) ? response.data.bundle.Appearance : []
           };
           const C = CharacterLoadOnline(safeBundle, targetNumber);
+          remoteControlTargetMemberNumber = targetNumber;
+          remoteControlTargetOnlineId = safeBundle.ID;
           setRemoteControlIsInteracting(true);
           ChatRoomFocusCharacter(C);
           if (!C.AllowItem) C.AllowItem = true;
@@ -9973,6 +10077,8 @@ One of mods you are using is using an old version of SDK. It will work for now b
   var safewordActiveDepth = 0;
   var remoteSyncDepth = 0;
   var lastCheatBypassNoticeTime = 0;
+  var lastItemTamperNoticeTime = 0;
+  var legitLeashLeaveUntil = 0;
   var hasInstalledCheatCommandKeyGuard = false;
   var activeCheatCommandUntil = 0;
   var activeCheatCommandTargetNumber = null;
@@ -10236,7 +10342,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
     }
     const settings = getPadlockSettings(target, groupName);
     if (!settings?.preventCheatButtons) return false;
-    return !hasKeyToPadlock(groupName, Player, target);
+    return !canUnlockPadlock(groupName, Player, target);
   }
   function isGroupProtectedFromCheatCommands(groupName, target = Player) {
     if (!groupName || !target) return false;
@@ -10250,7 +10356,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
     const settings = getPadlockSettings(target, groupName);
     if (!settings?.preventCheatCommands) return false;
     if (target.IsPlayer()) return true;
-    return !hasKeyToPadlock(groupName, Player, target);
+    return !canUnlockPadlock(groupName, Player, target);
   }
   function isGroupProtectedNow(groupName, target = Player) {
     if (isGroupProtectedFromCheatButtons(groupName, target)) return true;
@@ -10472,7 +10578,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
     if (!remoteGroups) return false;
     for (const rawGroup of Object.keys(remoteGroups)) {
       const groupName = rawGroup;
-      if (getPadlockSettings(target, groupName)?.preventCheatCommands && !hasKeyToPadlock(groupName, actor, target)) {
+      if (getPadlockSettings(target, groupName)?.preventCheatCommands && !canUnlockPadlock(groupName, actor, target)) {
         return true;
       }
     }
@@ -10480,6 +10586,16 @@ One of mods you are using is using an old version of SDK. It will work for now b
   }
   function isExternalBypassContext() {
     return dogsInternalActionDepth === 0 && safewordActiveDepth === 0 && remoteSyncDepth === 0;
+  }
+  function isLegitLeashLeaveAllowed() {
+    if (Date.now() < legitLeashLeaveUntil) return true;
+    const leashHolder = window.ChatRoomLeashPlayer;
+    if (typeof leashHolder === "number" && leashHolder > 0) {
+      if (!Array.isArray(ChatRoomCharacter) || !ChatRoomCharacter.some((c) => c.MemberNumber === leashHolder)) {
+        return true;
+      }
+    }
+    return false;
   }
   var CHEAT_BYPASS_TAUNTS_OTHER = [
     (actor, victim) => `${actor} tried to hack ${victim}'s devious padlock \u2014 nice try, cheater, better luck next time!`,
@@ -10502,6 +10618,18 @@ One of mods you are using is using an old version of SDK. It will work for now b
     (actor, cmd) => `${actor} tried using ${cmd} to escape a devious padlock \u2014 did you really think cheap tricks would save you?`,
     (actor, cmd) => `${actor} tried to sneak out with ${cmd} \u2014 denied! No key, no escape.`,
     (actor, cmd) => `${actor} tried to cheat with ${cmd}, but the devious padlock laughed in their face.`
+  ];
+  var ITEM_TAMPER_REVERT_TAUNTS_OTHER = [
+    (actor, wearer, items) => `${actor} tried to mess with ${wearer}'s ${items}, but the devious padlock stubbornly snapped everything right back \u2014 nice try, no key!`,
+    (actor, wearer, items) => `${actor} fumbled with ${wearer}'s ${items}, only for the devious padlock to undo every change with a smug click.`,
+    (actor, wearer, items) => `${actor} thought they could tamper with ${wearer}'s ${items} \u2014 denied! The devious padlock doesn't take orders without a key.`,
+    (actor, wearer, items) => `${actor} poked at ${wearer}'s ${items}, but the devious padlock just laughed and put everything right back where it belongs.`,
+    (actor, wearer, items) => `${actor} tried to sneak changes onto ${wearer}'s ${items}, but the devious padlock wasn't having it. Hands off!`
+  ];
+  var ITEM_TAMPER_REVERT_TAUNTS_SELF = [
+    (wearer, items) => `${wearer} tried to meddle with their own ${items}, but the devious padlock snapped everything right back \u2014 no key, no luck!`,
+    (wearer, items) => `${wearer} fumbled with their ${items}, only for the devious padlock to smugly undo every change.`,
+    (wearer, items) => `The devious padlock on ${wearer}'s ${items} refused to budge and snapped everything right back where it belongs.`
   ];
   function pickRandomTaunt(taunts) {
     return taunts[Math.floor(Math.random() * taunts.length)];
@@ -11176,6 +11304,27 @@ One of mods you are using is using an old version of SDK. It will work for now b
     if (minimumRole === 3 /* OWNER */) return target2.IsOwnedByCharacter(target1);
     return true;
   }
+  function canUnlockPadlock(groupName, target1, target2) {
+    if (!target1.CanInteract()) return false;
+    if (!target2.IsPlayer() && !target2.DOGS) return false;
+    const settings = getPadlockSettings(target2, groupName);
+    if (!settings) return false;
+    const baseLock = settings.baseLock ?? "ExclusivePadlock" /* EXCLUSIVE */;
+    const owner = settings.owner;
+    const minimumRole = settings.minimumRole ?? 0 /* EVERYONE_EXCEPT_WEARER */;
+    const memberNumbers = settings.memberNumbers ?? [];
+    if (target1.MemberNumber === owner) return true;
+    if (baseLock === "ExclusivePadlock" /* EXCLUSIVE */ && target1.MemberNumber !== void 0 && memberNumbers.includes(target1.MemberNumber)) {
+      return true;
+    }
+    if (minimumRole === 0 /* EVERYONE_EXCEPT_WEARER */) return target1.MemberNumber !== target2.MemberNumber;
+    if (minimumRole === 4 /* FRIEND */) return isFriend(target1, target2) || target2.HasOnWhitelist(target1) || isInFamilyOfCharacter(target1, target2) || isLoverPair(target1, target2) || target2.IsOwnedByCharacter(target1);
+    if (minimumRole === 5 /* WHITELIST */) return target2.HasOnWhitelist(target1) || isInFamilyOfCharacter(target1, target2) || isLoverPair(target1, target2) || target2.IsOwnedByCharacter(target1);
+    if (minimumRole === 1 /* FAMILY */) return isInFamilyOfCharacter(target1, target2) || isLoverPair(target1, target2) || target2.IsOwnedByCharacter(target1);
+    if (minimumRole === 2 /* LOVER */) return isLoverPair(target1, target2) || target2.IsOwnedByCharacter(target1);
+    if (minimumRole === 3 /* OWNER */) return target2.IsOwnedByCharacter(target1);
+    return false;
+  }
   function hasKeyToPadlockByMemberNumber(groupName, actorMemberNumber, target = Player) {
     if (!Number.isInteger(actorMemberNumber)) return false;
     const roomActor = actorMemberNumber === Player.MemberNumber ? Player : getPlayer(actorMemberNumber);
@@ -11189,6 +11338,34 @@ One of mods you are using is using an old version of SDK. It will work for now b
     const minimumRole = settings.minimumRole ?? 0 /* EVERYONE_EXCEPT_WEARER */;
     const memberNumbers = settings.memberNumbers ?? [];
     if (actorMemberNumber === owner || memberNumbers.includes(actorMemberNumber)) return true;
+    if (minimumRole === 0 /* EVERYONE_EXCEPT_WEARER */) return actorMemberNumber !== Player.MemberNumber;
+    const isOwner = Player.IsOwnedByMemberNumber(actorMemberNumber);
+    const isLover = Player.IsLoverOfMemberNumber(actorMemberNumber);
+    const isFamily = Player.IsInFamilyOfMemberNumber(actorMemberNumber);
+    const isWhitelisted = Player.WhiteList.includes(actorMemberNumber);
+    const isOnFriendList = Player.FriendList.includes(actorMemberNumber);
+    if (minimumRole === 4 /* FRIEND */) return isOnFriendList || isWhitelisted || isFamily || isLover || isOwner;
+    if (minimumRole === 5 /* WHITELIST */) return isWhitelisted || isFamily || isLover || isOwner;
+    if (minimumRole === 1 /* FAMILY */) return isFamily || isLover || isOwner;
+    if (minimumRole === 2 /* LOVER */) return isLover || isOwner;
+    if (minimumRole === 3 /* OWNER */) return isOwner;
+    return false;
+  }
+  function canUnlockPadlockByMemberNumber(groupName, actorMemberNumber, target = Player) {
+    if (!Number.isInteger(actorMemberNumber)) return false;
+    const roomActor = actorMemberNumber === Player.MemberNumber ? Player : getPlayer(actorMemberNumber);
+    if (roomActor) {
+      return canUnlockPadlock(groupName, roomActor, target);
+    }
+    if (!target.IsPlayer()) return false;
+    const settings = getPadlockSettings(Player, groupName);
+    if (!settings) return false;
+    const baseLock = settings.baseLock ?? "ExclusivePadlock" /* EXCLUSIVE */;
+    const owner = settings.owner;
+    const minimumRole = settings.minimumRole ?? 0 /* EVERYONE_EXCEPT_WEARER */;
+    const memberNumbers = settings.memberNumbers ?? [];
+    if (actorMemberNumber === owner) return true;
+    if (baseLock === "ExclusivePadlock" /* EXCLUSIVE */ && memberNumbers.includes(actorMemberNumber)) return true;
     if (minimumRole === 0 /* EVERYONE_EXCEPT_WEARER */) return actorMemberNumber !== Player.MemberNumber;
     const isOwner = Player.IsOwnedByMemberNumber(actorMemberNumber);
     const isLover = Player.IsLoverOfMemberNumber(actorMemberNumber);
@@ -11272,9 +11449,9 @@ One of mods you are using is using an old version of SDK. It will work for now b
     const currentPadlockSettings = getPadlockSettings(Player, padlockGroupName);
     if (!modStorage.deviousPadlock?.itemGroups?.[padlockGroupName] || !currentPadlockSettings) return { valid: false };
     if (typeof currentPadlockSettings.combination?.hash === "string" && typeof settings.combinationToUnlock === "string") {
-      if (!hasKeyToPadlock(padlockGroupName, from, Player) && await hashCombination(settings.combinationToUnlock) !== currentPadlockSettings.combination.hash) return { valid: false };
+      if (!canUnlockPadlock(padlockGroupName, from, Player) && await hashCombination(settings.combinationToUnlock) !== currentPadlockSettings.combination.hash) return { valid: false };
     } else {
-      if (!hasKeyToPadlock(padlockGroupName, from, Player)) return { valid: false };
+      if (!canUnlockPadlock(padlockGroupName, from, Player)) return { valid: false };
     }
     const data = {};
     if (settings.combinationToLock !== void 0) {
@@ -11423,6 +11600,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
       const restoredGroups = [];
       if (modStorage.deviousPadlock.itemGroups) {
         const padlocksChangedItemNames = [];
+        const revertedTamperedItemNames = [];
         for (const group in modStorage.deviousPadlock.itemGroups ?? {}) {
           const groupName = group;
           const currentItem = InventoryGet(Player, groupName);
@@ -11465,8 +11643,9 @@ One of mods you are using is using an old version of SDK. It will work for now b
             normalizePropsForCompare(savedValidProps)
           );
           if (!nameSame || !colorSame || !craftSame || !propsSame || !padlockSame) {
-            const actorHasKey = sourceCharacter !== null ? hasKeyToPadlock(groupName, sourceCharacter, Player) : typeof sourceMemberNumber === "number" && hasKeyToPadlockByMemberNumber(groupName, sourceMemberNumber, Player);
-            const allowKeyholderChange = actorHasKey && (!forceRestore || nameSame && padlockSame);
+            const actorCanEdit = sourceCharacter !== null ? hasKeyToPadlock(groupName, sourceCharacter, Player) : typeof sourceMemberNumber === "number" && hasKeyToPadlockByMemberNumber(groupName, sourceMemberNumber, Player);
+            const actorCanUnlock = sourceCharacter !== null ? canUnlockPadlock(groupName, sourceCharacter, Player) : typeof sourceMemberNumber === "number" && canUnlockPadlockByMemberNumber(groupName, sourceMemberNumber, Player);
+            const allowKeyholderChange = !padlockSame ? actorCanUnlock && !forceRestore : actorCanEdit;
             if (allowKeyholderChange) {
               if (!padlockSame) {
                 delete modStorage.deviousPadlock.itemGroups[groupName];
@@ -11530,8 +11709,11 @@ One of mods you are using is using an old version of SDK. It will work for now b
                 continue;
               }
               restoredGroups.push(groupName);
+              const restoredDisplayName = newItem.Craft?.Name ? newItem.Craft.Name : newItem.Asset.Description;
               if (!padlockSame) {
-                padlocksChangedItemNames.push(newItem.Craft?.Name ? newItem.Craft.Name : newItem.Asset.Description);
+                padlocksChangedItemNames.push(restoredDisplayName);
+              } else {
+                revertedTamperedItemNames.push(restoredDisplayName);
               }
               appearanceChanged = true;
               didRestoreAnySlot = true;
@@ -11545,6 +11727,20 @@ One of mods you are using is using an old version of SDK. It will work for now b
           }
           if (padlocksChangedItemNames.length > 1) {
             messagesManager.sendAction(`Devious padlock appears again on ${getNickname(Player)}'s: ${padlocksChangedItemNames.join(", ")}`);
+          }
+          if (revertedTamperedItemNames.length > 0 && Date.now() - lastItemTamperNoticeTime >= 3e3) {
+            lastItemTamperNoticeTime = Date.now();
+            const uniqueItems = [...new Set(revertedTamperedItemNames)].join(", ");
+            const wearerName = getNickname(Player);
+            if (sourceCharacter && !sourceCharacter.IsPlayer()) {
+              messagesManager.sendAction(
+                pickRandomTaunt(ITEM_TAMPER_REVERT_TAUNTS_OTHER)(getNickname(sourceCharacter), wearerName, uniqueItems)
+              );
+            } else {
+              messagesManager.sendAction(
+                pickRandomTaunt(ITEM_TAMPER_REVERT_TAUNTS_SELF)(wearerName, uniqueItems)
+              );
+            }
           }
           if (deviousPadlockTriggerCooldown.count === 0) {
             deviousPadlockTriggerCooldown.firstTriggerTime = Date.now();
@@ -11976,7 +12172,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
       if (itemGroupName && isDeviousLock(item, target) && (target.IsPlayer() || target.DOGS)) {
         const settings = getPadlockSettings(target, itemGroupName);
         if (!settings) return next(args);
-        return hasKeyToPadlock(itemGroupName, Player, target);
+        return canUnlockPadlock(itemGroupName, Player, target);
       }
       return next(args);
     });
@@ -12017,7 +12213,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
         }
         if (target?.IsPlayer() && item?.Asset?.Group?.Name) {
           const groupName = item.Asset.Group.Name;
-          if (modStorage.deviousPadlock?.itemGroups?.[groupName] && (hasKeyToPadlock(groupName, Player, Player) || safewordActiveDepth > 0)) {
+          if (modStorage.deviousPadlock?.itemGroups?.[groupName] && (canUnlockPadlock(groupName, Player, Player) || safewordActiveDepth > 0)) {
             delete modStorage.deviousPadlock.itemGroups[groupName];
             unsyncItemGroups([groupName], false);
             syncStorage();
@@ -12038,12 +12234,50 @@ One of mods you are using is using an old version of SDK. It will work for now b
       });
     });
     safeHookOptional("ChatRoomForceLeave", HookPriority.ADD_BEHAVIOR, (args, next) => {
+      legitLeashLeaveUntil = Date.now() + 8e3;
       remoteSyncDepth++;
       try {
         return next(args);
       } finally {
         remoteSyncDepth--;
       }
+    });
+    safeHookOptional("ChatRoomSyncMemberLeave", HookPriority.ADD_BEHAVIOR, (args, next) => {
+      const data = args[0];
+      const leashHolder = window.ChatRoomLeashPlayer;
+      if (typeof data?.SourceMemberNumber === "number" && typeof leashHolder === "number" && data.SourceMemberNumber === leashHolder) {
+        legitLeashLeaveUntil = Date.now() + 8e3;
+      }
+      remoteSyncDepth++;
+      try {
+        return next(args);
+      } finally {
+        remoteSyncDepth--;
+      }
+    });
+    safeHookOptional("ServerAccountBeep", HookPriority.ADD_BEHAVIOR, (args, next) => {
+      const data = args[0];
+      if (data?.BeepType === "Leash") {
+        legitLeashLeaveUntil = Date.now() + 8e3;
+        remoteSyncDepth++;
+        try {
+          return next(args);
+        } finally {
+          remoteSyncDepth--;
+        }
+      }
+      return next(args);
+    });
+    ["ChatRoomJoinLeash", "ChatRoomKicked"].forEach((fnName) => {
+      safeHookOptional(fnName, HookPriority.ADD_BEHAVIOR, (args, next) => {
+        legitLeashLeaveUntil = Date.now() + 8e3;
+        remoteSyncDepth++;
+        try {
+          return next(args);
+        } finally {
+          remoteSyncDepth--;
+        }
+      });
     });
     safeHookOptional("ChatRoomSyncMemberJoin", HookPriority.OBSERVE, (args, next) => {
       let ret;
@@ -12148,7 +12382,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
     });
     safeHookOptional("ChatRoomLeave", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
       const chatRoomCanLeaveFn = window.ChatRoomCanLeave;
-      if (ServerPlayerIsInChatRoom() && isExternalBypassContext() && (hasPreventCheatButtonsActive(Player) || hasPreventCheatCommandsActive(Player)) && typeof chatRoomCanLeaveFn === "function" && !chatRoomCanLeaveFn()) {
+      if (ServerPlayerIsInChatRoom() && isExternalBypassContext() && !isLegitLeashLeaveAllowed() && (hasPreventCheatButtonsActive(Player) || hasPreventCheatCommandsActive(Player)) && typeof chatRoomCanLeaveFn === "function" && !chatRoomCanLeaveFn()) {
         notifyCheatBypassAttempt("force-leave", Player);
         return;
       }
@@ -12249,6 +12483,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
       return next(args);
     });
     safeHookOptional("ChatRoomSync", HookPriority.OBSERVE, (args, next) => {
+      legitLeashLeaveUntil = 0;
       let ret;
       remoteSyncDepth++;
       try {
@@ -12426,7 +12661,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
         const [command, data] = args;
         if (isExternalBypassContext() && command === "ChatRoomLeave") {
           const chatRoomCanLeaveFn = window.ChatRoomCanLeave;
-          if (ServerPlayerIsInChatRoom() && (hasPreventCheatButtonsActive(Player) || hasPreventCheatCommandsActive(Player)) && typeof chatRoomCanLeaveFn === "function" && !chatRoomCanLeaveFn()) {
+          if (ServerPlayerIsInChatRoom() && !isLegitLeashLeaveAllowed() && (hasPreventCheatButtonsActive(Player) || hasPreventCheatCommandsActive(Player)) && typeof chatRoomCanLeaveFn === "function" && !chatRoomCanLeaveFn()) {
             notifyCheatBypassAttempt("force-leave packet", Player);
             return;
           }
@@ -12754,7 +12989,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
     [2 /* LOVER */]: () => getText("common.minimum_roles.lover"),
     [4 /* OWNER */]: () => getText("common.minimum_roles.owner")
   };
-  var DeviousPadlockSubscreen = class _DeviousPadlockSubscreen extends BaseSubscreen {
+  var DeviousPadlockSubscreen = class extends BaseSubscreen {
     get name() {
       return getText("common.devious_padlock");
     }
@@ -12765,7 +13000,19 @@ One of mods you are using is using an old version of SDK. It will work for now b
       return devious_padlock_default;
     }
     onLoad() {
-      this.createCheckbox({
+      let enableCheckboxEl = null;
+      let immersiveCheckboxEl = null;
+      const updateLockStates = () => {
+        const locked = isImmersiveLockActive();
+        for (const el of [enableCheckboxEl, immersiveCheckboxEl]) {
+          if (!el) continue;
+          el.classList.toggle("zcDisabled", locked);
+          el.style.pointerEvents = locked ? "none" : "";
+          const input = el.matches("input") ? el : el.querySelector("input");
+          if (input) input.disabled = locked;
+        }
+      };
+      enableCheckboxEl = this.createCheckbox({
         text: "Enable Devious Padlocks",
         x: 150,
         y: 220,
@@ -12776,10 +13023,10 @@ One of mods you are using is using an old version of SDK. It will work for now b
           if (isImmersiveLockActive()) return;
           modStorage.deviousPadlock.state = !modStorage.deviousPadlock.state;
           syncStorage();
-          this.setSubscreen(new _DeviousPadlockSubscreen());
+          updateLockStates();
         }
       });
-      this.createCheckbox({
+      immersiveCheckboxEl = this.createCheckbox({
         text: "Immersive mode (prevent disabling while locked)",
         x: 150,
         y: 320,
@@ -12790,9 +13037,10 @@ One of mods you are using is using an old version of SDK. It will work for now b
           if (isImmersiveLockActive()) return;
           modStorage.deviousPadlock.immersive = !modStorage.deviousPadlock.immersive;
           syncStorage();
-          this.setSubscreen(new _DeviousPadlockSubscreen());
+          updateLockStates();
         }
       });
+      updateLockStates();
       this.createText({
         text: "Minimum role to put Devious Padlocks on you:",
         x: 150,
@@ -12814,8 +13062,10 @@ One of mods you are using is using an old version of SDK. It will work for now b
         }
       });
     }
-    onExit() {
+    exit() {
+      super.exit?.();
       syncStorage();
+      this.setSubscreen(new MainSubscreen2());
     }
   };
 
@@ -12988,6 +13238,11 @@ One of mods you are using is using an old version of SDK. It will work for now b
     {
       title: "Experimental 1.04-beta",
       items: [
+        "Fixed the Back button in the Devious Padlock settings menu becoming unresponsive after toggling Immersive Mode or Enable Devious Padlocks.",
+        "Fixed Remote Control (/connect) leaking item change actions into the controller's own chatroom \u2014 changes are now summarized cleanly in the target player's room instead.",
+        "Fixed a false cheat-attempt alert when another player pulls you out of a chatroom on a leash.",
+        "Added cheeky chat notices when an unauthorized player (e.g. without DOGS) tampers with a locked item and the Devious Padlock snaps it back.",
+        "Aligned Lovers Padlock Member Numbers with Owner Padlock behavior: listed members can configure locked items (such as Chastity Belts), but cannot remove the padlock.",
         "Fixed a conflict where authorized Remote Control (/connect) updates could be blocked or reverted by the anti-cheat system.",
         "Fixed Magic School Rescue lock removal when anti-cheat protection is enabled.",
         "Fixed misaligned click hitboxes in the Padlock Syncing tab so all body zones select accurately.",
