@@ -9439,13 +9439,6 @@ One of mods you are using is using an old version of SDK. It will work for now b
   };
   var remoteControlControllers = [];
   var isSendingRemoteControlUpdate = false;
-  var RemoteConnectMinimumRole = /* @__PURE__ */ ((RemoteConnectMinimumRole2) => {
-    RemoteConnectMinimumRole2[RemoteConnectMinimumRole2["FRIEND"] = 0] = "FRIEND";
-    RemoteConnectMinimumRole2[RemoteConnectMinimumRole2["WHITELIST"] = 1] = "WHITELIST";
-    RemoteConnectMinimumRole2[RemoteConnectMinimumRole2["LOVER"] = 2] = "LOVER";
-    RemoteConnectMinimumRole2[RemoteConnectMinimumRole2["OWNER"] = 3] = "OWNER";
-    return RemoteConnectMinimumRole2;
-  })(RemoteConnectMinimumRole || {});
   function snapshotItemSlots(character) {
     const map = /* @__PURE__ */ new Map();
     if (!character || !Array.isArray(character.Appearance)) return map;
@@ -9495,17 +9488,19 @@ One of mods you are using is using an old version of SDK. It will work for now b
     return parts.join("; ");
   }
   function hasPermissionForRemoteControl(targetId) {
-    if (!modStorage.remoteControl.state) return false;
-    if (modStorage.remoteControl.connectMinimumRole === 1 /* WHITELIST */) {
+    const immersive = isImmersiveModeEnabled();
+    if (!immersive && !modStorage.remoteControl.state) return false;
+    const effectiveRole = immersive ? mapPutMinimumRoleToRemoteRole(modStorage.deviousPadlock?.putMinimumRole) : modStorage.remoteControl.connectMinimumRole;
+    if (effectiveRole === 1 /* WHITELIST */) {
       return Player.IsLoverOfMemberNumber(targetId) || Player.IsOwnedByMemberNumber(targetId) || Player.WhiteList.includes(targetId);
     }
-    if (modStorage.remoteControl.connectMinimumRole === 2 /* LOVER */) {
+    if (effectiveRole === 2 /* LOVER */) {
       return Player.IsLoverOfMemberNumber(targetId) || Player.IsOwnedByMemberNumber(targetId);
     }
-    if (modStorage.remoteControl.connectMinimumRole === 3 /* OWNER */) {
+    if (effectiveRole === 3 /* OWNER */) {
       return Player.IsOwnedByMemberNumber(targetId);
     }
-    return Player.FriendList.includes(targetId);
+    return Player.FriendList.includes(targetId) || Player.WhiteList.includes(targetId) || Player.IsLoverOfMemberNumber(targetId) || Player.IsOwnedByMemberNumber(targetId);
   }
   function resolveSafeOnlineId(memberNumber, preferredId) {
     if (typeof preferredId === "string" && preferredId.trim() !== "") {
@@ -9586,15 +9581,16 @@ One of mods you are using is using an old version of SDK. It will work for now b
       const afterItems = snapshotItemSlots(Player);
       const summary = buildRemoteChangeSummary(beforeItems, afterItems);
       const appearanceActuallyChanged = beforeFullBundle !== afterFullBundle;
+      const shouldNotifyOthers = isImmersiveModeEnabled() || (modStorage.remoteControl.notifyOthers ?? true);
       if (appearanceActuallyChanged) {
         if (summary) {
           messagesManager.sendLocal(`<b>${senderName} (${senderNumber})</b> remotely updated your appearance (${summary}).`);
-          if (modStorage.remoteControl.notifyOthers ?? true) {
+          if (shouldNotifyOthers) {
             messagesManager.sendAction(`${getNickname(Player)}'s appearance was remotely changed (${summary})`);
           }
         } else {
           messagesManager.sendLocal(`<b>${senderName} (${senderNumber})</b> remotely changed your appearance.`);
-          if (modStorage.remoteControl.notifyOthers ?? true) {
+          if (shouldNotifyOthers) {
             messagesManager.sendAction(`${getNickname(Player)}'s appearance was remotely changed`);
           }
         }
@@ -10129,8 +10125,53 @@ One of mods you are using is using an old version of SDK. It will work for now b
     if (!itemGroups) return false;
     return Object.keys(itemGroups).length > 0;
   }
+  function isImmersiveModeEnabled() {
+    return Boolean(modStorage?.deviousPadlock?.immersive);
+  }
+  function mapPutMinimumRoleToRemoteRole(putRole) {
+    switch (putRole ?? 3 /* PUBLIC */) {
+      case 4 /* OWNER */:
+        return 3 /* OWNER */;
+      case 2 /* LOVER */:
+        return 2 /* LOVER */;
+      case 1 /* WHITELIST */:
+        return 1 /* WHITELIST */;
+      case 0 /* FRIEND */:
+      case 3 /* PUBLIC */:
+      default:
+        return 0 /* FRIEND */;
+    }
+  }
+  function enforceImmersiveSettings() {
+    if (!modStorage?.deviousPadlock?.immersive) return false;
+    let changed = false;
+    if (modStorage.deviousPadlock.state !== true) {
+      modStorage.deviousPadlock.state = true;
+      changed = true;
+    }
+    const targetRemoteRole = mapPutMinimumRoleToRemoteRole(modStorage.deviousPadlock.putMinimumRole);
+    modStorage.remoteControl ??= {};
+    if (modStorage.remoteControl.state !== true) {
+      modStorage.remoteControl.state = true;
+      changed = true;
+    }
+    if (modStorage.remoteControl.notifyOthers !== true) {
+      modStorage.remoteControl.notifyOthers = true;
+      changed = true;
+    }
+    if (modStorage.remoteControl.connectMinimumRole !== targetRemoteRole) {
+      modStorage.remoteControl.connectMinimumRole = targetRemoteRole;
+      changed = true;
+    }
+    modStorage.misc ??= {};
+    if (modStorage.misc.showRoomIndicator !== true) {
+      modStorage.misc.showRoomIndicator = true;
+      changed = true;
+    }
+    return changed;
+  }
   function isImmersiveLockActive() {
-    return Boolean(modStorage.deviousPadlock?.state) && Boolean(modStorage.deviousPadlock?.immersive) && hasActiveDeviousPadlocksOnPlayer();
+    return Boolean(modStorage?.deviousPadlock?.immersive) && hasActiveDeviousPadlocksOnPlayer();
   }
   function canManageMemberNumbers(actor, wearer, padlockOwner, baseLock) {
     if (actor.MemberNumber === padlockOwner) return true;
@@ -10260,7 +10301,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
     }, true);
   }
   function drawDogsRoomIndicator(C, CharX, CharY, Zoom) {
-    if (!C || modStorage?.misc?.showRoomIndicator === false) return;
+    if (!C || !isImmersiveModeEnabled() && modStorage?.misc?.showRoomIndicator === false) return;
     const hideIconState = window.ChatRoomHideIconState;
     if (typeof hideIconState === "number" && hideIconState !== 0) return;
     const dogsData = C.IsPlayer() ? modStorage : C.DOGS;
@@ -11969,6 +12010,9 @@ One of mods you are using is using an old version of SDK. It will work for now b
     createDeviousPadlock();
     hasLoadedDeviousPadlock = true;
     let needsSync = pruneOrphanedSyncEntries();
+    if (enforceImmersiveSettings()) {
+      needsSync = true;
+    }
     let shouldPushChatRoomUpdate = false;
     Object.keys(modStorage.deviousPadlock.itemGroups ?? {}).forEach((g) => {
       const groupName = g;
@@ -12958,6 +13002,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
       modStorage.deviousPadlock.putMinimumRole = modStorage.deviousPadlock.permission;
       delete modStorage.deviousPadlock.permission;
     }
+    enforceImmersiveSettings();
     syncStorage();
   }
   function syncStorage() {
@@ -12989,7 +13034,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
     [2 /* LOVER */]: () => getText("common.minimum_roles.lover"),
     [4 /* OWNER */]: () => getText("common.minimum_roles.owner")
   };
-  var DeviousPadlockSubscreen = class extends BaseSubscreen {
+  var DeviousPadlockSubscreen = class _DeviousPadlockSubscreen extends BaseSubscreen {
     get name() {
       return getText("common.devious_padlock");
     }
@@ -12999,48 +13044,54 @@ One of mods you are using is using an old version of SDK. It will work for now b
     get buttonIcon() {
       return devious_padlock_default;
     }
+    setElementLocked(el, locked) {
+      if (!el) return;
+      el.classList.toggle("zcDisabled", locked);
+      el.style.pointerEvents = locked ? "none" : "";
+      el.style.opacity = locked ? "0.6" : "";
+      el.querySelectorAll("input, button").forEach((child) => {
+        child.disabled = locked;
+      });
+    }
     onLoad() {
-      let enableCheckboxEl = null;
-      let immersiveCheckboxEl = null;
-      const updateLockStates = () => {
-        const locked = isImmersiveLockActive();
-        for (const el of [enableCheckboxEl, immersiveCheckboxEl]) {
-          if (!el) continue;
-          el.classList.toggle("zcDisabled", locked);
-          el.style.pointerEvents = locked ? "none" : "";
-          const input = el.matches("input") ? el : el.querySelector("input");
-          if (input) input.disabled = locked;
-        }
-      };
-      enableCheckboxEl = this.createCheckbox({
+      if (enforceImmersiveSettings()) {
+        syncStorage();
+      }
+      const immersiveEnabled = isImmersiveModeEnabled();
+      const immersiveLockedByPadlock = isImmersiveLockActive();
+      const enableCheckboxEl = this.createCheckbox({
         text: "Enable Devious Padlocks",
         x: 150,
         y: 220,
         width: 850,
-        isChecked: Boolean(modStorage.deviousPadlock?.state),
-        isDisabled: () => isImmersiveLockActive(),
+        isChecked: immersiveEnabled ? true : Boolean(modStorage.deviousPadlock?.state),
+        isDisabled: () => isImmersiveModeEnabled(),
         onChange: () => {
-          if (isImmersiveLockActive()) return;
+          if (isImmersiveModeEnabled()) return;
           modStorage.deviousPadlock.state = !modStorage.deviousPadlock.state;
           syncStorage();
-          updateLockStates();
         }
       });
-      immersiveCheckboxEl = this.createCheckbox({
-        text: "Immersive mode (prevent disabling while locked)",
+      this.setElementLocked(enableCheckboxEl, immersiveEnabled);
+      const immersiveCheckboxEl = this.createCheckbox({
+        text: "Immersive mode (locks DOGS, Remote Control & icon settings)",
         x: 150,
         y: 320,
-        width: 950,
-        isChecked: Boolean(modStorage.deviousPadlock?.immersive),
+        width: 1150,
+        isChecked: immersiveEnabled,
         isDisabled: () => isImmersiveLockActive(),
         onChange: () => {
           if (isImmersiveLockActive()) return;
-          modStorage.deviousPadlock.immersive = !modStorage.deviousPadlock.immersive;
+          const nextValue = !modStorage.deviousPadlock.immersive;
+          modStorage.deviousPadlock.immersive = nextValue;
+          if (nextValue) {
+            enforceImmersiveSettings();
+          }
           syncStorage();
-          updateLockStates();
+          this.setSubscreen(new _DeviousPadlockSubscreen());
         }
       });
-      updateLockStates();
+      this.setElementLocked(immersiveCheckboxEl, immersiveLockedByPadlock);
       this.createText({
         text: "Minimum role to put Devious Padlocks on you:",
         x: 150,
@@ -13049,18 +13100,31 @@ One of mods you are using is using an old version of SDK. It will work for now b
       });
       const currentRole = modStorage.deviousPadlock?.putMinimumRole ?? 3 /* PUBLIC */;
       const currentRoleIndex = Math.max(0, putMinimumRolesOrder.indexOf(currentRole));
-      this.createBackNextButton({
+      const roleSelectorEl = this.createBackNextButton({
         x: 150,
         y: 510,
         width: 800,
         height: 80,
         currentIndex: currentRoleIndex,
         items: putMinimumRolesOrder.map((role) => [putMinimumRolesNames[role](), role]),
+        isDisabled: () => isImmersiveModeEnabled(),
         onChange: (value) => {
+          if (isImmersiveModeEnabled()) return;
           modStorage.deviousPadlock.putMinimumRole = value;
           syncStorage();
         }
       });
+      this.setElementLocked(roleSelectorEl, immersiveEnabled);
+      if (immersiveEnabled) {
+        this.createText({
+          text: immersiveLockedByPadlock ? "Immersive Mode is active while wearing a Devious Padlock: Devious Padlocks, preset Minimum Role, Remote Control (same level + notifications), and the golden DOGS icon are locked until all Devious Padlocks are removed." : "Immersive Mode is ON: Devious Padlocks, preset Minimum Role, Remote Control (same level + notifications), and the golden DOGS icon are enforced and locked. You can still disable Immersive Mode while not wearing a Devious Padlock.",
+          x: 150,
+          y: 635,
+          width: 1150,
+          withBackground: true,
+          padding: 2
+        });
+      }
     }
     exit() {
       super.exit?.();
@@ -13070,7 +13134,13 @@ One of mods you are using is using an old version of SDK. It will work for now b
   };
 
   // src/subscreens/remoteControlSubscreen.ts
-  var remoteConnectMinimumRolesNames = {
+  var remoteMinimumRolesOrder = [
+    0 /* FRIEND */,
+    1 /* WHITELIST */,
+    2 /* LOVER */,
+    3 /* OWNER */
+  ];
+  var remoteMinimumRolesNames = {
     [0 /* FRIEND */]: () => getText("common.minimum_roles.friend"),
     [1 /* WHITELIST */]: () => getText("common.minimum_roles.whitelist"),
     [2 /* LOVER */]: () => getText("common.minimum_roles.lover"),
@@ -13086,53 +13156,94 @@ One of mods you are using is using an old version of SDK. It will work for now b
     get buttonIcon() {
       return createElement(Radio);
     }
+    setElementLocked(el, locked) {
+      if (!el) return;
+      el.classList.toggle("zcDisabled", locked);
+      el.style.pointerEvents = locked ? "none" : "";
+      el.style.opacity = locked ? "0.6" : "";
+      el.querySelectorAll("input, button").forEach((child) => {
+        child.disabled = locked;
+      });
+    }
     onLoad() {
-      this.createCheckbox({
+      if (enforceImmersiveSettings()) {
+        syncStorage();
+      }
+      const lockedByImmersive = isImmersiveModeEnabled();
+      const enabledCheckboxEl = this.createCheckbox({
         text: getText("settings.enabled"),
-        x: 100,
-        y: 300,
-        isChecked: !!modStorage.remoteControl.state,
-        onChange() {
+        x: 150,
+        y: 260,
+        width: 750,
+        isChecked: lockedByImmersive ? true : Boolean(modStorage.remoteControl?.state),
+        isDisabled: () => isImmersiveModeEnabled(),
+        onChange: () => {
+          if (isImmersiveModeEnabled()) return;
           modStorage.remoteControl.state = !modStorage.remoteControl.state;
+          syncStorage();
         }
       });
-      this.createCheckbox({
+      this.setElementLocked(enabledCheckboxEl, lockedByImmersive);
+      const notifyCheckboxEl = this.createCheckbox({
         text: getText("settings.remote_control.notify_others"),
-        x: 100,
-        y: 400,
-        isChecked: modStorage.remoteControl.notifyOthers ?? true,
-        onChange() {
+        x: 150,
+        y: 365,
+        width: 750,
+        isChecked: lockedByImmersive ? true : modStorage.remoteControl?.notifyOthers ?? true,
+        isDisabled: () => isImmersiveModeEnabled(),
+        onChange: () => {
+          if (isImmersiveModeEnabled()) return;
           modStorage.remoteControl.notifyOthers = !(modStorage.remoteControl.notifyOthers ?? true);
+          syncStorage();
         }
       });
+      this.setElementLocked(notifyCheckboxEl, lockedByImmersive);
       this.createText({
         text: getText("settings.remote_control.minimum_role_to_connect_remotely"),
-        x: 100,
-        y: 520,
-        width: 750,
-        height: 50
-      }).style.textAlign = "center";
-      this.createBackNextButton({
-        x: 100,
-        y: 585,
+        x: 150,
+        y: 485,
+        width: 800
+      });
+      const effectiveRole = lockedByImmersive ? mapPutMinimumRoleToRemoteRole(modStorage.deviousPadlock?.putMinimumRole) : modStorage.remoteControl?.connectMinimumRole ?? 0 /* FRIEND */;
+      const currentRoleIndex = Math.max(0, remoteMinimumRolesOrder.indexOf(effectiveRole));
+      const roleSelectorEl = this.createBackNextButton({
+        x: 150,
+        y: 560,
         width: 750,
         height: 80,
-        currentIndex: modStorage.remoteControl.connectMinimumRole ?? 0 /* FRIEND */,
-        items: Object.values(RemoteConnectMinimumRole).slice(Object.values(RemoteConnectMinimumRole).length / 2).map((r) => {
-          return [remoteConnectMinimumRolesNames[r](), r];
-        }),
-        onChange(value) {
+        currentIndex: currentRoleIndex,
+        items: remoteMinimumRolesOrder.map((role) => [remoteMinimumRolesNames[role](), role]),
+        isDisabled: () => isImmersiveModeEnabled(),
+        onChange: (value) => {
+          if (isImmersiveModeEnabled()) return;
           modStorage.remoteControl.connectMinimumRole = value;
+          syncStorage();
         }
       });
+      this.setElementLocked(roleSelectorEl, lockedByImmersive);
       this.createText({
         text: getText("settings.remote_control.description"),
-        x: 925,
-        y: 250,
-        width: 800,
+        x: 1e3,
+        y: 260,
+        width: 850,
         withBackground: true,
         padding: 2
       });
+      if (lockedByImmersive) {
+        this.createText({
+          text: "Locked by Immersive Mode: Remote Control and Notify others stay ON, synced to your preset Devious Padlock minimum role.",
+          x: 150,
+          y: 690,
+          width: 800,
+          withBackground: true,
+          padding: 2
+        });
+      }
+    }
+    exit() {
+      super.exit?.();
+      syncStorage();
+      this.setSubscreen(new MainSubscreen2());
     }
   };
 
@@ -13238,6 +13349,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
     {
       title: "Experimental 1.04-beta",
       items: [
+        "Expanded Immersive Mode: when enabled, it forces Devious Padlocks ON, locks the preset Minimum Role, enables Remote Control at the same role level with Notify Others ON, and locks the golden DOGS room icon ON (while unlocked, Immersive Mode can still be toggled off; while wearing a Devious Padlock, Immersive Mode itself is locked too).",
         "Fixed the Back button in the Devious Padlock settings menu becoming unresponsive after toggling Immersive Mode or Enable Devious Padlocks.",
         "Fixed Remote Control (/connect) leaking item change actions into the controller's own chatroom \u2014 changes are now summarized cleanly in the target player's room instead.",
         "Fixed a false cheat-attempt alert when another player pulls you out of a chatroom on a leash.",
@@ -13576,6 +13688,9 @@ One of mods you are using is using an old version of SDK. It will work for now b
       });
     }
     onLoad() {
+      if (enforceImmersiveSettings()) {
+        syncStorage();
+      }
       [
         new DeviousPadlockSubscreen(),
         new ProfilesSubscreen(),
@@ -13602,18 +13717,29 @@ One of mods you are using is using an old version of SDK. It will work for now b
           this.setSubscreen(s);
         });
       });
-      this.createCheckbox({
+      const lockedByImmersive = isImmersiveModeEnabled();
+      const indicatorCheckboxEl = this.createCheckbox({
         text: "Show golden DOGS icon above players in chat rooms",
         x: 220,
         y: 595,
         width: 760,
-        isChecked: modStorage.misc?.showRoomIndicator ?? true,
+        isChecked: lockedByImmersive ? true : modStorage.misc?.showRoomIndicator ?? true,
+        isDisabled: () => isImmersiveModeEnabled(),
         onChange() {
+          if (isImmersiveModeEnabled()) return;
           modStorage.misc ??= {};
           modStorage.misc.showRoomIndicator = !(modStorage.misc.showRoomIndicator ?? true);
           syncStorage();
         }
       });
+      if (lockedByImmersive && indicatorCheckboxEl) {
+        indicatorCheckboxEl.classList.add("zcDisabled");
+        indicatorCheckboxEl.style.pointerEvents = "none";
+        indicatorCheckboxEl.style.opacity = "0.6";
+        indicatorCheckboxEl.querySelectorAll("input, button").forEach((child) => {
+          child.disabled = true;
+        });
+      }
       this.createCard({
         name: getText("common.version"),
         value: MOD_DATA.version,
