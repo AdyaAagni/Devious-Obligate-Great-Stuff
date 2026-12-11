@@ -10072,9 +10072,12 @@ One of mods you are using is using an old version of SDK. It will work for now b
   var dogsInternalActionDepth = 0;
   var safewordActiveDepth = 0;
   var remoteSyncDepth = 0;
+  var ownershipCeremonyDepth = 0;
   var lastCheatBypassNoticeTime = 0;
   var lastItemTamperNoticeTime = 0;
   var legitLeashLeaveUntil = 0;
+  var lastKnownOwnershipStage = null;
+  var lastKnownOwnerMemberNumber = null;
   var hasInstalledCheatCommandKeyGuard = false;
   var activeCheatCommandUntil = 0;
   var activeCheatCommandTargetNumber = null;
@@ -10626,17 +10629,13 @@ One of mods you are using is using an old version of SDK. It will work for now b
     return false;
   }
   function isExternalBypassContext() {
-    return dogsInternalActionDepth === 0 && safewordActiveDepth === 0 && remoteSyncDepth === 0;
+    return dogsInternalActionDepth === 0 && safewordActiveDepth === 0 && remoteSyncDepth === 0 && ownershipCeremonyDepth === 0;
   }
   function isLegitLeashLeaveAllowed() {
-    if (Date.now() < legitLeashLeaveUntil) return true;
-    const leashHolder = window.ChatRoomLeashPlayer;
-    if (typeof leashHolder === "number" && leashHolder > 0) {
-      if (!Array.isArray(ChatRoomCharacter) || !ChatRoomCharacter.some((c) => c.MemberNumber === leashHolder)) {
-        return true;
-      }
-    }
-    return false;
+    return Date.now() < legitLeashLeaveUntil;
+  }
+  function markLegitLeashLeave(durationMs = 4e3) {
+    legitLeashLeaveUntil = Math.max(legitLeashLeaveUntil, Date.now() + durationMs);
   }
   var CHEAT_BYPASS_TAUNTS_OTHER = [
     (actor, victim) => `${actor} tried to hack ${victim}'s devious padlock \u2014 nice try, cheater, better luck next time!`,
@@ -10661,16 +10660,14 @@ One of mods you are using is using an old version of SDK. It will work for now b
     (actor, cmd) => `${actor} tried to cheat with ${cmd}, but the devious padlock laughed in their face.`
   ];
   var ITEM_TAMPER_REVERT_TAUNTS_OTHER = [
-    (actor, wearer, items) => `${actor} tried to mess with ${wearer}'s ${items}, but the devious padlock stubbornly snapped everything right back \u2014 nice try, no key!`,
+    (actor, wearer, items) => `${actor} tried to mess with ${wearer}'s ${items}, but the devious padlock stubbornly snapped it right back \u2014 hands off, no key!`,
     (actor, wearer, items) => `${actor} fumbled with ${wearer}'s ${items}, only for the devious padlock to undo every change with a smug click.`,
-    (actor, wearer, items) => `${actor} thought they could tamper with ${wearer}'s ${items} \u2014 denied! The devious padlock doesn't take orders without a key.`,
-    (actor, wearer, items) => `${actor} poked at ${wearer}'s ${items}, but the devious padlock just laughed and put everything right back where it belongs.`,
-    (actor, wearer, items) => `${actor} tried to sneak changes onto ${wearer}'s ${items}, but the devious padlock wasn't having it. Hands off!`
+    (actor, wearer, items) => `${actor} poked at ${wearer}'s ${items}, but the devious padlock refused to budge \u2014 access denied!`,
+    (actor, wearer, items) => `${actor} tried to reconfigure ${wearer}'s ${items} without permission, and the devious padlock rolled everything right back.`
   ];
   var ITEM_TAMPER_REVERT_TAUNTS_SELF = [
-    (wearer, items) => `${wearer} tried to meddle with their own ${items}, but the devious padlock snapped everything right back \u2014 no key, no luck!`,
-    (wearer, items) => `${wearer} fumbled with their ${items}, only for the devious padlock to smugly undo every change.`,
-    (wearer, items) => `The devious padlock on ${wearer}'s ${items} refused to budge and snapped everything right back where it belongs.`
+    (wearer, items) => `${wearer} tried to tamper with their own ${items}, but the devious padlock smugly snapped it right back.`,
+    (wearer, items) => `${wearer} fumbled with their ${items}, only for the devious padlock to undo every change with a mocking click.`
   ];
   function pickRandomTaunt(taunts) {
     return taunts[Math.floor(Math.random() * taunts.length)];
@@ -10771,29 +10768,6 @@ One of mods you are using is using an old version of SDK. It will work for now b
     }
     return null;
   }
-  function pruneRoomCaches() {
-    const presentMembers = /* @__PURE__ */ new Set();
-    if (typeof Player?.MemberNumber === "number") {
-      presentMembers.add(Player.MemberNumber);
-    }
-    if (Array.isArray(ChatRoomCharacter)) {
-      for (const c of ChatRoomCharacter) {
-        if (typeof c?.MemberNumber === "number") {
-          presentMembers.add(c.MemberNumber);
-        }
-      }
-    }
-    for (const memberNum of [...lastKnownProtectedItems.keys()]) {
-      if (!presentMembers.has(memberNum)) {
-        lastKnownProtectedItems.delete(memberNum);
-      }
-    }
-    for (const memberNum of [...dogsBadgeHitboxes.keys()]) {
-      if (!presentMembers.has(memberNum)) {
-        dogsBadgeHitboxes.delete(memberNum);
-      }
-    }
-  }
   function installCheatCommandKeyGuard() {
     if (hasInstalledCheatCommandKeyGuard) return;
     hasInstalledCheatCommandKeyGuard = true;
@@ -10877,6 +10851,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
       }
       unsyncItemGroups([groupName], false);
       pendingRemoteDeviousPadlocks.delete(groupName);
+      missingProtectedLockSince.delete(groupName);
       let unlockedItem = false;
       if (currentItem) {
         const hasDeviousFlag = currentItem.Property?.IsDeviousLock === true || typeof currentItem.Property?.LockMessage === "string" && currentItem.Property.LockMessage.startsWith("\u200B");
@@ -10895,9 +10870,10 @@ One of mods you are using is using an old version of SDK. It will work for now b
       }
     }
     pruneOrphanedSyncEntries();
+    refreshProtectedItemsCache(Player);
     syncStorage();
     if (removedCount > 0) {
-      CharacterRefresh(Player, false);
+      runDogsInternalAction(() => CharacterRefresh(Player, false));
       scheduleAppearancePush(250);
     }
     return removedCount;
@@ -10947,6 +10923,104 @@ One of mods you are using is using an old version of SDK. It will work for now b
         item.Property.IsDeviousLock = true;
         if (savedEntry.lockTag === HONEST_LOCK_MARKER) {
           item.Property.HonestLock = HONEST_LOCK_MARKER;
+        }
+      }
+    }
+  }
+  function releasePreviousCollarForFullOwnership(announceInRoom) {
+    const itemGroups = modStorage.deviousPadlock?.itemGroups;
+    const neckEntry = itemGroups?.ItemNeck;
+    if (!neckEntry || neckEntry.item?.name === "SlaveCollar") return false;
+    const currentNeckItem = InventoryGet(Player, "ItemNeck");
+    let unlockedOldCollar = false;
+    delete itemGroups.ItemNeck;
+    unsyncItemGroups(["ItemNeck"], false);
+    missingProtectedLockSince.delete("ItemNeck");
+    pendingRemoteDeviousPadlocks.delete("ItemNeck");
+    if (currentNeckItem && currentNeckItem.Asset?.Name !== "SlaveCollar") {
+      if (currentNeckItem.Property) {
+        delete currentNeckItem.Property.IsDeviousLock;
+        delete currentNeckItem.Property.HonestLock;
+      }
+      if (currentNeckItem.Property?.LockedBy) {
+        runDogsInternalAction(() => InventoryUnlock(Player, "ItemNeck"));
+        unlockedOldCollar = true;
+      }
+    }
+    refreshProtectedItemsCache(Player);
+    if (unlockedOldCollar) {
+      runDogsInternalAction(() => CharacterRefresh(Player, false));
+      scheduleAppearancePush(250);
+    }
+    scheduleStorageSync(250);
+    messagesManager.sendLocal(
+      "DOGS: Your previous collar's Devious Padlock was cleanly removed for the Full Ownership (Slave Collar) ceremony. Your Owner can lock your new Slave Collar whenever they wish."
+    );
+    if (announceInRoom && ServerPlayerIsInChatRoom()) {
+      messagesManager.sendAction(
+        `The devious padlock on ${getNickname(Player)}'s previous collar was removed for the full ownership ceremony`
+      );
+    }
+    return true;
+  }
+  function syncOwnershipTransitions(fromCeremonyHook = false) {
+    const currStage = typeof Player?.Ownership?.Stage === "number" ? Player.Ownership.Stage : null;
+    const currOwner = typeof Player?.Ownership?.MemberNumber === "number" ? Player.Ownership.MemberNumber : null;
+    const prevStage = lastKnownOwnershipStage;
+    const prevOwner = lastKnownOwnerMemberNumber;
+    lastKnownOwnershipStage = currStage;
+    lastKnownOwnerMemberNumber = currOwner;
+    const itemGroups = modStorage?.deviousPadlock?.itemGroups;
+    if (!itemGroups) return;
+    const transitionedToFullOwnership = currStage === 1 && (prevStage !== 1 || fromCeremonyHook);
+    if (transitionedToFullOwnership) {
+      releasePreviousCollarForFullOwnership(true);
+    }
+    const ownershipEnded = prevOwner !== null && currOwner === null || fromCeremonyHook && Player.IsOwned() === false;
+    if (ownershipEnded) {
+      const groupsToClear = [];
+      for (const rawGroup of Object.keys(itemGroups)) {
+        const groupName = rawGroup;
+        const entry = itemGroups[groupName];
+        const settings = getPadlockSettings(Player, groupName);
+        if (!entry || !settings) continue;
+        if (settings.baseLock === "OwnerPadlock" /* OWNER */ || groupName === "ItemNeck" && entry.item?.name === "SlaveCollar") {
+          groupsToClear.push(groupName);
+        }
+      }
+      if (groupsToClear.length > 0) {
+        let unlockedAnyItem = false;
+        for (const groupName of groupsToClear) {
+          delete itemGroups[groupName];
+          unsyncItemGroups([groupName], false);
+          missingProtectedLockSince.delete(groupName);
+          pendingRemoteDeviousPadlocks.delete(groupName);
+          const wornItem = InventoryGet(Player, groupName);
+          if (wornItem) {
+            const wasDeviousOrOwnerLocked = wornItem.Property?.IsDeviousLock === true || wornItem.Property?.LockedBy === "OwnerPadlock" /* OWNER */;
+            if (wornItem.Property) {
+              delete wornItem.Property.IsDeviousLock;
+              delete wornItem.Property.HonestLock;
+            }
+            if (wasDeviousOrOwnerLocked && wornItem.Property?.LockedBy) {
+              runDogsInternalAction(() => InventoryUnlock(Player, groupName));
+              unlockedAnyItem = true;
+            }
+          }
+        }
+        refreshProtectedItemsCache(Player);
+        if (unlockedAnyItem) {
+          runDogsInternalAction(() => CharacterRefresh(Player, false));
+          scheduleAppearancePush(250);
+        }
+        scheduleStorageSync(250);
+        messagesManager.sendLocal(
+          "DOGS: Owner Devious Padlock(s) were automatically removed because ownership ended."
+        );
+        if (ServerPlayerIsInChatRoom()) {
+          messagesManager.sendAction(
+            `Owner devious padlock(s) on ${getNickname(Player)} were unlocked as ownership ended`
+          );
         }
       }
     }
@@ -11649,6 +11723,26 @@ One of mods you are using is using an old version of SDK. It will work for now b
           if (!padlockSettings) continue;
           const savedItem = padlockSettings.item;
           const owner = padlockSettings.owner;
+          if (groupName === "ItemNeck" && Player.Ownership?.Stage === 1 && savedItem.name !== "SlaveCollar" && currentItem?.Asset?.Name === "SlaveCollar" && (forceRestore || ownershipCeremonyDepth > 0 || lastKnownOwnershipStage !== 1)) {
+            lastKnownOwnershipStage = 1;
+            releasePreviousCollarForFullOwnership(!forceRestore);
+            continue;
+          }
+          if (Player.IsOwned() === false && (padlockSettings.baseLock === "OwnerPadlock" /* OWNER */ || groupName === "ItemNeck" && savedItem.name === "SlaveCollar")) {
+            delete modStorage.deviousPadlock.itemGroups[groupName];
+            unsyncItemGroups([groupName], false);
+            missingProtectedLockSince.delete(groupName);
+            if (currentItem?.Property?.LockedBy === "OwnerPadlock" /* OWNER */ || currentItem?.Property?.IsDeviousLock === true) {
+              if (currentItem.Property) {
+                delete currentItem.Property.IsDeviousLock;
+                delete currentItem.Property.HonestLock;
+              }
+              runDogsInternalAction(() => InventoryUnlock(Player, groupName));
+              appearanceChanged = true;
+            }
+            sync = true;
+            continue;
+          }
           let basePadlock = resolveSafeBaseLock(Player, owner, padlockSettings.baseLock);
           if (padlockSettings.baseLock && basePadlock !== padlockSettings.baseLock) {
             modStorage.deviousPadlock.itemGroups[groupName].baseLock = basePadlock;
@@ -11825,7 +11919,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
         });
       }
       if (appearanceChanged) {
-        CharacterRefresh(Player, false);
+        runDogsInternalAction(() => CharacterRefresh(Player, false));
         for (const restoredGroup of restoredGroups) {
           const refreshedItem = InventoryGet(Player, restoredGroup);
           if (refreshedItem && modStorage.deviousPadlock.itemGroups?.[restoredGroup]) {
@@ -11842,6 +11936,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
     }
   }
   function checkDeviousPadlocksTimers() {
+    syncOwnershipTransitions();
     if (!modStorage.deviousPadlock.itemGroups || deviousPadlockTriggerCooldown.state) return;
     let didUnlock = false;
     for (const _groupName in modStorage.deviousPadlock.itemGroups ?? {}) {
@@ -12009,6 +12104,8 @@ One of mods you are using is using an old version of SDK. It will work for now b
     }
     createDeviousPadlock();
     hasLoadedDeviousPadlock = true;
+    lastKnownOwnershipStage = typeof Player?.Ownership?.Stage === "number" ? Player.Ownership.Stage : null;
+    lastKnownOwnerMemberNumber = typeof Player?.Ownership?.MemberNumber === "number" ? Player.Ownership.MemberNumber : null;
     let needsSync = pruneOrphanedSyncEntries();
     if (enforceImmersiveSettings()) {
       needsSync = true;
@@ -12027,6 +12124,18 @@ One of mods you are using is using an old version of SDK. It will work for now b
         return;
       }
       if (baseLock === "OwnerPadlock" /* OWNER */ && Player.IsOwned() === false) {
+        delete modStorage.deviousPadlock.itemGroups[groupName];
+        unsyncItemGroups([groupName], false);
+        needsSync = true;
+        return;
+      }
+      if (groupName === "ItemNeck" && Player.Ownership?.Stage === 1 && itemGroup.item.name !== "SlaveCollar" && InventoryGet(Player, "ItemNeck")?.Asset?.Name === "SlaveCollar") {
+        delete modStorage.deviousPadlock.itemGroups[groupName];
+        unsyncItemGroups([groupName], false);
+        needsSync = true;
+        return;
+      }
+      if (groupName === "ItemNeck" && itemGroup.item.name === "SlaveCollar" && Player.Ownership?.Stage !== 1) {
         delete modStorage.deviousPadlock.itemGroups[groupName];
         unsyncItemGroups([groupName], false);
         needsSync = true;
@@ -12277,32 +12386,36 @@ One of mods you are using is using an old version of SDK. It will work for now b
         }
       });
     });
-    safeHookOptional("ChatRoomForceLeave", HookPriority.ADD_BEHAVIOR, (args, next) => {
-      legitLeashLeaveUntil = Date.now() + 8e3;
-      remoteSyncDepth++;
-      try {
-        return next(args);
-      } finally {
-        remoteSyncDepth--;
-      }
+    ["ServerAccountOwnership", "ChatRoomOwnershipOption", "ChatRoomAcceptCollar", "ChatRoomBreakOwnership"].forEach((fnName) => {
+      safeHookOptional(fnName, HookPriority.ADD_BEHAVIOR, (args, next) => {
+        ownershipCeremonyDepth++;
+        let ret;
+        try {
+          ret = next(args);
+          syncOwnershipTransitions(true);
+        } finally {
+          ownershipCeremonyDepth--;
+        }
+        return ret;
+      });
+    });
+    ["ChatRoomForceLeave", "ChatRoomJoinLeash", "ChatRoomKicked"].forEach((fnName) => {
+      safeHookOptional(fnName, HookPriority.ADD_BEHAVIOR, (args, next) => {
+        markLegitLeashLeave(4e3);
+        remoteSyncDepth++;
+        try {
+          return next(args);
+        } finally {
+          remoteSyncDepth--;
+        }
+      });
     });
     safeHookOptional("ChatRoomSyncMemberLeave", HookPriority.ADD_BEHAVIOR, (args, next) => {
       const data = args[0];
       const leashHolder = window.ChatRoomLeashPlayer;
-      if (typeof data?.SourceMemberNumber === "number" && typeof leashHolder === "number" && data.SourceMemberNumber === leashHolder) {
-        legitLeashLeaveUntil = Date.now() + 8e3;
-      }
-      remoteSyncDepth++;
-      try {
-        return next(args);
-      } finally {
-        remoteSyncDepth--;
-      }
-    });
-    safeHookOptional("ServerAccountBeep", HookPriority.ADD_BEHAVIOR, (args, next) => {
-      const data = args[0];
-      if (data?.BeepType === "Leash") {
-        legitLeashLeaveUntil = Date.now() + 8e3;
+      const isPulledByLeashHolder = typeof leashHolder === "number" && leashHolder > 0 && data?.SourceMemberNumber === leashHolder;
+      if (isPulledByLeashHolder) {
+        markLegitLeashLeave(5e3);
         remoteSyncDepth++;
         try {
           return next(args);
@@ -12312,16 +12425,12 @@ One of mods you are using is using an old version of SDK. It will work for now b
       }
       return next(args);
     });
-    ["ChatRoomJoinLeash", "ChatRoomKicked"].forEach((fnName) => {
-      safeHookOptional(fnName, HookPriority.ADD_BEHAVIOR, (args, next) => {
-        legitLeashLeaveUntil = Date.now() + 8e3;
-        remoteSyncDepth++;
-        try {
-          return next(args);
-        } finally {
-          remoteSyncDepth--;
-        }
-      });
+    safeHookOptional("ServerAccountBeep", HookPriority.OBSERVE, (args, next) => {
+      const data = args[0];
+      if (data?.BeepType === "Leash") {
+        markLegitLeashLeave(6e3);
+      }
+      return next(args);
     });
     safeHookOptional("ChatRoomSyncMemberJoin", HookPriority.OBSERVE, (args, next) => {
       let ret;
@@ -12430,9 +12539,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
         notifyCheatBypassAttempt("force-leave", Player);
         return;
       }
-      const ret = next(args);
-      pruneRoomCaches();
-      return ret;
+      return next(args);
     });
     safeHookOptional("CharacterAppearanceLoadCharacter", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
       const target = args[0];
@@ -12516,6 +12623,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
     });
     safeHookOptional("DialogSetStatus", HookPriority.ADD_BEHAVIOR, (args, next) => {
       const C = CurrentCharacter;
+      if (!C || !C.FocusGroup) return next(args);
       const [status] = args;
       if (typeof status === "string" && status.startsWith("This looks like its locked by a") && isDeviousLock(InventoryGet(C, C.FocusGroup.Name), C) && (C.IsPlayer() || C.DOGS)) {
         if (C.IsPlayer()) {
@@ -12527,7 +12635,6 @@ One of mods you are using is using an old version of SDK. It will work for now b
       return next(args);
     });
     safeHookOptional("ChatRoomSync", HookPriority.OBSERVE, (args, next) => {
-      legitLeashLeaveUntil = 0;
       let ret;
       remoteSyncDepth++;
       try {
@@ -12535,13 +12642,14 @@ One of mods you are using is using an old version of SDK. It will work for now b
       } finally {
         remoteSyncDepth--;
       }
+      dogsBadgeHitboxes.clear();
+      lastKnownProtectedItems.clear();
       if (Array.isArray(ChatRoomCharacter)) {
         ChatRoomCharacter.forEach((c) => {
           syncRemoteDeviousLockFlags(c);
           refreshProtectedItemsCache(c);
         });
       }
-      pruneRoomCaches();
       checkDeviousPadlocks(Player, true);
       return ret;
     });
@@ -12564,7 +12672,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
         }
       }
       const ret = next(args);
-      if (target) {
+      if (target && ownershipCeremonyDepth === 0) {
         onAppearanceChange(Player, target);
       }
       return ret;
@@ -12585,7 +12693,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
         }
       }
       const ret = next(args);
-      if (target?.IsPlayer() && dogsInternalActionDepth === 0) {
+      if (target?.IsPlayer() && dogsInternalActionDepth === 0 && ownershipCeremonyDepth === 0) {
         onAppearanceChange(Player, target);
       }
       return ret;
@@ -13349,6 +13457,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
     {
       title: "Experimental 1.04-beta",
       items: [
+        "Fixed the Trial -> Full Ownership (Slave Collar) ceremony conflict: DOGS now cleanly removes any previous Devious Padlock on ItemNeck when Bondage Club equips the official Slave Collar, allows official ownership ceremonies through anti-cheat without false alerts, and automatically cleans up Owner Padlocks live if ownership ends.",
         "Expanded Immersive Mode: when enabled, it forces Devious Padlocks ON, locks the preset Minimum Role, enables Remote Control at the same role level with Notify Others ON, and locks the golden DOGS room icon ON (while unlocked, Immersive Mode can still be toggled off; while wearing a Devious Padlock, Immersive Mode itself is locked too).",
         "Fixed the Back button in the Devious Padlock settings menu becoming unresponsive after toggling Immersive Mode or Enable Devious Padlocks.",
         "Fixed Remote Control (/connect) leaking item change actions into the controller's own chatroom \u2014 changes are now summarized cleanly in the target player's room instead.",
