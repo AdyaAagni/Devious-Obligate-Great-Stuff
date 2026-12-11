@@ -1,7 +1,8 @@
 import { modStorage } from "./storage";
 import { applyRemoteControlAppearanceUpdate } from "./deviousPadlock";
 import { getNickname } from "zois-core";
-import { hookFunction, HookPriority } from "zois-core/mod-sdk";
+import { HookPriority } from "zois-core/mod-sdk";
+import { safeHookOptional } from "./safeHook";
 import { messagesManager } from "zois-core/messaging";
 import { toastsManager } from "zois-core/toasts";
 import { logger } from "zois-core/logging";
@@ -144,21 +145,21 @@ export function loadRemoteControl(): void {
 		};
 	});
 
-	hookFunction("DialogMenuButtonBuild", HookPriority.ADD_BEHAVIOR, (args, next) => {
+	safeHookOptional("DialogMenuButtonBuild", HookPriority.ADD_BEHAVIOR, (args, next) => {
 		next(args);
 		if (remoteControlIsInteracting && Array.isArray(DialogMenuButton)) {
 			DialogMenuButton = DialogMenuButton.filter((btn) => btn !== "Activity");
 		}
 	});
 
-	hookFunction("DialogLeave", HookPriority.ADD_BEHAVIOR, (args, next) => {
+	safeHookOptional("DialogLeave", HookPriority.ADD_BEHAVIOR, (args, next) => {
 		if (remoteControlIsInteracting) {
 			return DialogLeaveFocusItem();
 		}
 		return next(args);
 	});
 
-	hookFunction("DialogMenuBack", HookPriority.ADD_BEHAVIOR, async (args, next) => {
+	safeHookOptional("DialogMenuBack", HookPriority.ADD_BEHAVIOR, async (args, next) => {
 		const C = CurrentCharacter;
 		if (remoteControlIsInteracting && C) {
 			// If currently inside an extended item screen, only exit the item screen instead of closing remote control
@@ -224,7 +225,7 @@ export function loadRemoteControl(): void {
 		return next(args);
 	});
 
-	hookFunction("DialogDraw", HookPriority.OBSERVE, (args, next) => {
+	safeHookOptional("DialogDraw", HookPriority.OBSERVE, (args, next) => {
 		if (!CurrentCharacter?.Canvas?.getContext("2d") || !CurrentCharacter?.CanvasBlink?.getContext("2d")) return next(args);
 		if (!remoteControlIsInteracting) return next(args);
 		next(args);
