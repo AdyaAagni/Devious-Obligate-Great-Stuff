@@ -7,7 +7,7 @@ export interface ChangelogSection {
 
 export const CHANGELOG_ENTRIES: ChangelogSection[] = [
     {
-        title: "Experimental 1.04-beta",
+        title: "Experimental 1.04",
         items: [
             "Expanded Immersive Mode: locks Devious Padlocks, preset Minimum Role, Remote Control (same role + Notify Others), and the golden room icon.",
             "Lovers Padlock Member Numbers now allow configuring locked items without removing the lock (matching Owner Padlocks), plus cheeky chat notices on unauthorized tampering.",
