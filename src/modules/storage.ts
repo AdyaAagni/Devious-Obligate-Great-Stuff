@@ -1,8 +1,16 @@
 import { MOD_DATA } from "zois-core";
 import { messagesManager } from "zois-core/messaging";
-import { hookFunction, HookPriority } from "zois-core/mod-sdk";
+import { HookPriority } from "zois-core/mod-sdk";
+import { safeHookOptional } from "./safeHook";
 import { RemoteConnectMinimumRole } from "./remoteControl";
-import { PutPadlockMinimumRole, KeyHolderMinimumRole, BasePadlock, DeviousPadlockSettings } from "./deviousPadlock";
+import {
+    PutPadlockMinimumRole,
+    KeyHolderMinimumRole,
+    BasePadlock,
+    DeviousPadlockSettings,
+    enforceImmersiveSettings,
+    getLocalAfcLoverMemberNumbers
+} from "./deviousPadlock";
 import { logger } from "zois-core/logging";
 
 export type SavedItem = {
@@ -50,6 +58,7 @@ export interface ModStorage {
     misc: {
         showRoomIndicator?: boolean
     }
+    afcLovers?: number[]
     version: string
 }
 
@@ -144,10 +153,13 @@ function buildPublicSyncStorage(): ModStorage {
         publicItemGroups[groupName] = compactEntry;
     }
 
+    const afcLovers = getLocalAfcLoverMemberNumbers();
+
     return {
         version: MOD_DATA.version || modStorage.version,
         remoteControl: modStorage.remoteControl ?? {},
         misc: {},
+        ...(afcLovers.length > 0 ? { afcLovers } : {}),
         deviousPadlock: {
             state: modStorage.deviousPadlock?.state,
             immersive: modStorage.deviousPadlock?.immersive,
@@ -216,7 +228,7 @@ export function initStorage(): void {
         applyReceivedLockFlags(sender, data.storage);
     });
 
-    hookFunction("ChatRoomSync", HookPriority.OBSERVE, (args, next) => {
+    safeHookOptional("ChatRoomSync", HookPriority.OBSERVE, (args, next) => {
         const ret = next(args);
         messagesManager.sendPacket("syncStorage", {
             storage: buildPublicSyncStorage(),
@@ -289,6 +301,7 @@ function migrateModStorage(): void {
         //@ts-ignore
         delete modStorage.deviousPadlock.permission;
     }
+    enforceImmersiveSettings();
     syncStorage();
 }
 

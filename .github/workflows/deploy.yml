@@ -32,13 +32,15 @@ jobs:
           cache: 'pnpm'
 
       - name: Install dependencies
-        run: pnpm i
+        run: pnpm i --no-frozen-lockfile
+
+      - name: Typecheck (report only)
+        continue-on-error: true
+        run: pnpm typecheck
 
       - name: Build project
         run: pnpm build
 
-      # Deploys to the root of gh-pages when triggered on the "main" branch,
-      # while preserving the /beta directory from cleanup.
       - name: Deploy (Main)
         if: github.ref_name == 'main'
         uses: JamesIves/github-pages-deploy-action@v4.6.4
@@ -51,10 +53,8 @@ jobs:
             beta/**
           commit-message: "Deploy DOGS (Main)"
 
-      # Deploys into /beta/ on gh-pages when triggered on the "beta" branch,
-      # leaving the public main build in the root untouched.
       - name: Deploy (Beta)
-        if: github.ref_name == 'beta'
+        if: github.ref_name == 'Beta' || github.ref_name == 'beta'
         uses: JamesIves/github-pages-deploy-action@v4.6.4
         with:
           branch: gh-pages

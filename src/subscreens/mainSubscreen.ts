@@ -8,15 +8,19 @@ import { ProfilesSubscreen } from "./profilesSubscreen";
 import { Bug, Code2, createElement, GitPullRequest, PenSquare } from "lucide";
 import { getText } from "zois-core/localization";
 import { GITHUB_REPO_URL } from "src/constants";
-import { showChangelogModal } from "zois-core/changelogs";
-import { removeLegacyDeviousPadlocks } from "src/modules/deviousPadlock";
+import { openDogsChangelogModal } from "modules/changelog";
+import {
+    enforceImmersiveSettings,
+    isImmersiveModeEnabled,
+    removeLegacyDeviousPadlocks
+} from "src/modules/deviousPadlock";
 import { toastsManager } from "zois-core/toasts";
 
 export class MainSubscreen extends BaseSubscreen {
     private activeModalOverlay: HTMLElement | null = null;
 
     public get name(): string {
-        return "Devious Obligate Good Stuff";
+        return "Devious Obligate Great Stuff";
     }
 
     private closeCleanupModal(): void {
@@ -195,6 +199,10 @@ export class MainSubscreen extends BaseSubscreen {
     }
 
     public onLoad(): void {
+        if (enforceImmersiveSettings()) {
+            syncStorage();
+        }
+
         [
             new DeviousPadlockSubscreen(),
             new ProfilesSubscreen(),
@@ -222,17 +230,29 @@ export class MainSubscreen extends BaseSubscreen {
             });
         });
 
-        this.createCheckbox({
+        const lockedByImmersive = isImmersiveModeEnabled();
+        const indicatorCheckboxEl = this.createCheckbox({
             text: "Show golden DOGS icon above players in chat rooms",
             x: 220,
             y: 595,
             width: 760,
-            isChecked: modStorage.misc?.showRoomIndicator ?? true,
+            isChecked: lockedByImmersive ? true : (modStorage.misc?.showRoomIndicator ?? true),
+            isDisabled: () => isImmersiveModeEnabled(),
             onChange() {
+                if (isImmersiveModeEnabled()) return;
                 modStorage.misc ??= {};
                 modStorage.misc.showRoomIndicator = !(modStorage.misc.showRoomIndicator ?? true);
+                syncStorage();
             }
         });
+        if (lockedByImmersive && indicatorCheckboxEl) {
+            indicatorCheckboxEl.classList.add("zcDisabled");
+            indicatorCheckboxEl.style.pointerEvents = "none";
+            indicatorCheckboxEl.style.opacity = "0.6";
+            indicatorCheckboxEl.querySelectorAll<HTMLInputElement | HTMLButtonElement>("input, button").forEach((child) => {
+                child.disabled = true;
+            });
+        }
 
         this.createCard({
             name: getText("common.version"),
@@ -303,7 +323,7 @@ export class MainSubscreen extends BaseSubscreen {
                 text: getText("tooltips.view_changelog"),
                 position: "left"
             },
-            onClick: showChangelogModal
+            onClick: openDogsChangelogModal
         });
 
         // Bondage Club Unlock icon button to safely remove legacy (non-"Honest Lock") Devious Padlocks

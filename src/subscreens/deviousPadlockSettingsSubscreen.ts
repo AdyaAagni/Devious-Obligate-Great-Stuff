@@ -5,13 +5,13 @@ import {
     basePadlockMinimumRole,
     canManageMemberNumbers,
     canSetKeyHolderMinimumRole,
+    canUnlockPadlock,
     canUseBasePadlock,
     changePadlockSettings,
     DeviousPadlockSettings,
     DeviousPadlockUpdateData,
     getPadlockSettings,
     hashCombination,
-    hasKeyToPadlock,
     isDeviousLock,
     isItemGroupSyncedWithConfig,
     KeyHolderMinimumRole,
@@ -80,7 +80,6 @@ export class DeviousPadlockSettingsSubscreen extends BaseSubscreen {
     }
 
     private padlockSettings!: Omit<DeviousPadlockSettings, "item"> & { item: SavedItem | null };
-    private readonly sourcePadlockSettings!: Omit<DeviousPadlockSettings, "item"> & { item: SavedItem | null };
     private combinationToUnlock: {
         isCorrect: boolean | null
         value: string
@@ -107,7 +106,7 @@ export class DeviousPadlockSettingsSubscreen extends BaseSubscreen {
     private syncingClickListener: ((e: MouseEvent) => void) | null = null;
     private memberNumberInputElement: HTMLInputElement | null = null;
 
-    private canEdit = () => this.itemGroupName === undefined || hasKeyToPadlock(this.itemGroupName, Player, this.target) || this.combinationToUnlock.isCorrect;
+    private canEdit = () => this.itemGroupName === undefined || canUnlockPadlock(this.itemGroupName, Player, this.target) || this.combinationToUnlock.isCorrect;
 
     // Member Numbers can be edited on ALL Base Locks, but only by the lock owner (or wearer's Owner on OwnerPadlock).
     private canEditMemberNumbers = () =>
@@ -175,17 +174,40 @@ export class DeviousPadlockSettingsSubscreen extends BaseSubscreen {
         if (emptyInput) emptyInput.focus();
     }
 
-    private syncingClick(e: MouseEvent): void {
+    private syncingClick(_e: MouseEvent): void {
         for (const group of AssetGroup) {
-            if (!Array.isArray(group.Zone)) continue;
+            if (!Array.isArray(group.Zone) || group.Zone.length === 0) continue;
             const groupItem = InventoryGet(this.target, group.Name);
             if (!groupItem) continue;
             if (!group.IsItem()) continue;
             if (!isDeviousLock(groupItem, this.target)) continue;
-            if (!hasKeyToPadlock(group.Name, Player, this.target)) continue;
-            if (DialogClickedInZone(this.syncTabCanvasCharacter, group.Zone[0], 0.8, 1550, 160, this.syncTabCanvasCharacter.HeightRatio)) {
-                if (this.zoneNamesToSync.includes(group.Name)) this.zoneNamesToSync.splice(this.zoneNamesToSync.indexOf(group.Name), 1);
-                else this.zoneNamesToSync.push(group.Name);
+            if (!canUnlockPadlock(group.Name, Player, this.target)) continue;
+            if (
+                this.syncingSelectedProfile?.padlockSettings?.baseLock !== undefined &&
+                !canUseBasePadlock(Player, this.target, this.padlockSettings.owner, this.syncingSelectedProfile.padlockSettings.baseLock)
+            ) continue;
+            if (
+                this.syncingSelectedProfile?.padlockSettings?.minimumRole !== undefined &&
+                !canSetKeyHolderMinimumRole(Player, this.target, this.syncingSelectedProfile.padlockSettings.minimumRole)
+            ) continue;
+
+            // Match DrawCharacter / DrawAssetGroupZone coordinates (x: 1550, y: 125, zoom: 0.85) across all zone rects
+            const clickedZone = group.Zone.some((zone) =>
+                DialogClickedInZone(
+                    this.syncTabCanvasCharacter,
+                    zone,
+                    0.85,
+                    1550,
+                    125,
+                    this.syncTabCanvasCharacter.HeightRatio
+                )
+            );
+            if (clickedZone) {
+                if (this.zoneNamesToSync.includes(group.Name)) {
+                    this.zoneNamesToSync.splice(this.zoneNamesToSync.indexOf(group.Name), 1);
+                } else {
+                    this.zoneNamesToSync.push(group.Name);
+                }
             }
         }
     }
@@ -535,7 +557,6 @@ export class DeviousPadlockSettingsSubscreen extends BaseSubscreen {
                 this.itemGroupName = args.itemGroup.Name;
                 this.target = args.target;
                 this.padlockSettings = cloneDeep(getPadlockSettings(args.target, args.itemGroup.Name)!);
-                this.sourcePadlockSettings = cloneDeep(this.padlockSettings);
                 this.combinationToLock = {
                     value: "",
                     type: "password",
@@ -1096,8 +1117,8 @@ export class DeviousPadlockSettingsSubscreen extends BaseSubscreen {
                             x: 1000,
                             y: 450,
                             width: 900,
-                            height: 215,
-                            text: "Add specific member numbers (or tap players currently in the room) who receive keyholder access to configure this item (and unlock Exclusive Padlocks) — supported on all Base Locks (including Owner & Lovers locks for DOGS users). Only the lock owner can edit this list.",
+                            height: 225,
+                            text: "Add specific member numbers (or tap players currently in the room) who receive access to configure this item — supported on all Base Locks for DOGS users. On Exclusive Padlocks they can also unlock the padlock; on Owner & Lovers Padlocks they can configure locked items (like Chastity Belts) without being able to remove the padlock. Only the lock owner can edit this list.",
                             withBackground: true,
                             padding: 2
                         });
@@ -1193,7 +1214,7 @@ export class DeviousPadlockSettingsSubscreen extends BaseSubscreen {
                             let borderColor: string;
                             let fillColor: string;
                             if (
-                                hasKeyToPadlock(group.Name, Player, this.target) &&
+                                canUnlockPadlock(group.Name, Player, this.target) &&
                                 (
                                     this.syncingSelectedProfile.padlockSettings.baseLock === undefined ||
                                     canUseBasePadlock(Player, this.target, this.padlockSettings.owner, this.syncingSelectedProfile.padlockSettings.baseLock)

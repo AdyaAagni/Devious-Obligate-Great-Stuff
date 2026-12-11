@@ -48,7 +48,7 @@
             "name": "Remote Control",
             "notify_others": "Notify others",
             "minimum_role_to_connect_remotely": "Minimum role to connect remotely",
-            "description": "Remote control lets allowed users to remotely change your appearance, now you don't need to be in the same room to change items of your friends. If remote control is disabled then no one can use it on you. Type \"/connect [member number]\" to connect remotely."
+            "description": "Remote control lets allowed users to remotely change your appearance, now you don't need to be in the same room to change items of your friends. If remote control is disabled then no one can use it on you. Type '/connect [member number]' to connect remotely."
         },
         "devious_padlock_editor": {
             "base_padlocks": {
@@ -79,11 +79,11 @@
             "time_placeholder": "Time",
             "base_lock": "<b>Base Lock</b>",
             "additional_unlock_methods": "In addition to the key, the padlock can be unlocked in other ways",
-            "base_lock_description": "The padlock's owner (original applicator) may set the base padlock used in BC. This can reduce the triggers resulting from other users' tampering. Non-Exclusive base locks disables 'Member Numbers' keyholders & forces 'Minimum Role' to at least match the base BC lock.",
+            "base_lock_description": "The padlock's owner (original applicator) may set the base padlock used in BC. This can reduce the triggers resulting from other users' tampering. Non-Exclusive base locks force 'Minimum Role' to at least match the base BC lock, while 'Member Numbers' keyholders remain supported on all base locks for DOGS users.",
             "minimum_role": "Minimum role",
             "member_numbers": "Member numbers",
             "minimum_role_description": "The minimum role which will always have the key to the padlock. Must meet base lock minimum.",
-            "member_numbers_description": "Member numbers which will always have the key to the padlock. Disabled if base lock is not 'Exclusive'",
+            "member_numbers_description": "Member numbers which will always have the key to the padlock (editable by the lock owner on all base locks).",
             "note_placeholder": "You can leave a note that other DOGS users can see",
             "prevent_cheat_commands": "Prevent cheat commands executing",
             "zones_you_can_sync": "Zones you can sync with choosen profile",

@@ -3,7 +3,8 @@ import { initStorage, modStorage, syncStorage } from "modules/storage";
 import { loadRemoteControl } from "modules/remoteControl";
 import { loadSettingsMenu } from "modules/settingsMenu";
 import { loadDeviousPadlock } from "modules/deviousPadlock";
-import { bootstrap, ModData, waitFor, MOD_DATA } from "zois-core";
+import { openDogsChangelogModal } from "modules/changelog";
+import { bootstrap, waitFor, MOD_DATA } from "zois-core";
 import { toastsManager } from "zois-core/toasts";
 import { messagesManager } from "zois-core/messaging";
 import { DeviousPadlockSubscreen } from "./subscreens/deviousPadlockSubscreen";
@@ -13,52 +14,34 @@ import { ProfilesSubscreen } from "subscreens/profilesSubscreen";
 import { loadDialogs } from "modules/dialogs";
 import { logger } from "zois-core/logging";
 import { getText } from "zois-core/localization";
-import changelog from "../changelog.json";
-import { showChangelogModal } from "zois-core/changelogs";
-
-const MOD_VERSION = "Experimental 1.03";
-const MY_GITHUB_REPO_URL = "https://github.com/AdyaAagni/Devious-Obligate-Great-Stuff";
-
-const CHANGELOG_ENTRIES: Array<{ title: string; items: string[] }> = [
-    {
-        title: "Experimental 1.03",
-        items: [
-            "Added a 'Players in room' quick-select list inside the Key Holders tab so you can add or remove present players with a single click/tap.",
-            "Enabled Member Numbers on ALL Base Locks (Exclusive, Lovers, and Owner), manageable strictly by the lock owner (or the wearer's Owner on Owner Padlocks) — allowing authorized DOGS members to configure locked items (such as Chastity Belts) while non-DOGS players remain natively blocked.",
-            "Added an optional Immersive Mode checkbox in the Devious Padlock settings menu that locks the Enable switch while wearing an active Devious Padlock.",
-            "Added a 'Locked on: <timestamp>' line to the General tab showing when the padlock was placed."
-        ]
-    },
-    {
-        title: "Experimental 1.02",
-        items: [
-            "Fixed a crash when using Remote Control (/connect) in current Bondage Club versions (R134+) and improved Remote Control menu stability.",
-            "Fixed an issue where outfits with many Devious Padlocks (e.g. BCX item imports) failed to sync properly by drastically reducing room sync payload size.",
-            "Strengthened anti-cheat protection against external mods, covering direct packet bypasses, silent tampering, and unauthorized attempts to free other players.",
-            "Expanded the blocked cheat command list and clarified in the Advanced tab that automatic lock reapplying always stays enabled.",
-            "Added a subtle golden Devious Padlock badge above DOGS users in chat rooms (red for outdated versions, hover or tap on tablets for version tooltip)."
-        ]
-    },
-    {
-        title: "Experimental 1.01",
-        items: [
-            "Fixed cross-player padlock syncing leaks and hardened packet target & permission validation.",
-            "Fixed the Member Numbers editor for Exclusive Padlocks.",
-            "Added an Advanced option to block external cheat mod buttons while keeping official safewords working.",
-            "Added the legacy lock cleanup button in the main menu and a startup warning for duplicate FUSAM installs."
-        ]
-    }
-];
-
-const experimentalChangelog = (
-    changelog && typeof changelog === "object" && !Array.isArray(changelog) && "version" in changelog
-        ? { ...changelog, version: MOD_VERSION }
-        : changelog
-) as NonNullable<ModData["changelog"]>["data"];
+import { GITHUB_REPO_URL, MOD_VERSION } from "src/constants";
 
 let hasInitialized = false;
-let hasInstalledChangelogObserver = false;
 let hasShownDuplicateDogsWarning = false;
+
+/**
+ * Resolves the localization folder relative to the loaded bundle URL so
+ * beta builds automatically load /beta/localization instead of main's /localization.
+ */
+function resolveTranslationsFolderPath(): string {
+    if (IS_DEV) {
+        return "http://localhost:8000/localization";
+    }
+    try {
+        const currentScript = document.currentScript as HTMLScriptElement | null;
+        if (currentScript?.src) {
+            return new URL("localization", currentScript.src).toString().replace(/\/$/, "");
+        }
+        for (const script of Array.from(document.scripts)) {
+            if (script.src && script.src.includes("adyaaagni.github.io/Devious-Obligate-Great-Stuff")) {
+                return new URL("localization", script.src).toString().replace(/\/$/, "");
+            }
+        }
+    } catch {
+        // Fallback to default production localization URL
+    }
+    return "https://adyaaagni.github.io/Devious-Obligate-Great-Stuff/localization";
+}
 
 function hasLegacyDogsDetectedBeforeBootstrap(): boolean {
     try {
@@ -234,125 +217,12 @@ function checkAndWarnDuplicateDogs(): void {
     }
 }
 
-function patchChangelogModal(root: Node): void {
-    if (!(root instanceof HTMLElement)) return;
-
-    const textContent = root.textContent ?? "";
-    if (!textContent.includes("Changelog") || !textContent.includes("DOGS")) return;
-
-    const candidates = [root, ...Array.from(root.querySelectorAll<HTMLElement>("*"))];
-    let titleEl: HTMLElement | null = null;
-    for (const el of candidates) {
-        const elText = el.textContent ?? "";
-        if (elText.includes("Changelog") && elText.includes("DOGS")) {
-            titleEl = el;
-        }
-    }
-    if (!titleEl) return;
-
-    let headerEl: HTMLElement | null = titleEl;
-    let modalBox: HTMLElement | null = null;
-    while (headerEl && headerEl.parentElement && headerEl.parentElement !== document.body) {
-        const parent = headerEl.parentElement;
-        const otherChildren = Array.from(parent.children).filter(
-            (child): child is HTMLElement => child instanceof HTMLElement && child !== headerEl
-        );
-        const hasChangelogBody = otherChildren.some((child) => {
-            const t = child.textContent ?? "";
-            return (
-                t.includes("Contributors") ||
-                t.includes("Changes") ||
-                child.querySelector("img") !== null
-            );
-        });
-        if (hasChangelogBody) {
-            modalBox = parent;
-            break;
-        }
-        headerEl = parent;
-    }
-
-    if (!modalBox || !headerEl) return;
-    if (modalBox.dataset.dogsCustomChangelog === "true") return;
-    modalBox.dataset.dogsCustomChangelog = "true";
-
-    // Remove the extra "v" in "vExperimental 1.03" inside the modal header
-    const walker = document.createTreeWalker(headerEl, NodeFilter.SHOW_TEXT);
-    let textNode = walker.nextNode();
-    while (textNode) {
-        if (textNode.nodeValue && textNode.nodeValue.includes(`v${MOD_VERSION}`)) {
-            textNode.nodeValue = textNode.nodeValue.replace(`v${MOD_VERSION}`, MOD_VERSION);
-        }
-        textNode = walker.nextNode();
-    }
-
-    // Remove old contributors, photos, and commit list while preserving the header and close button
-    const headerHasCloseButton = headerEl.querySelector("button") !== null;
-    for (const child of Array.from(modalBox.children)) {
-        if (child === headerEl) continue;
-        if (!headerHasCloseButton && child.tagName === "BUTTON") continue;
-        child.remove();
-    }
-
-    const body = document.createElement("div");
-    body.style.padding = "20px 24px";
-    body.style.fontSize = "16px";
-    body.style.lineHeight = "1.55";
-    body.style.color = "#1f2937";
-    body.style.maxHeight = "65vh";
-    body.style.overflowY = "auto";
-
-    for (const section of CHANGELOG_ENTRIES) {
-        const heading = document.createElement("h3");
-        heading.textContent = section.title;
-        heading.style.margin = "0 0 10px 0";
-        heading.style.fontSize = "19px";
-        heading.style.color = "#111827";
-        body.appendChild(heading);
-
-        const list = document.createElement("ul");
-        list.style.margin = "0 0 16px 0";
-        list.style.paddingLeft = "20px";
-        list.style.display = "flex";
-        list.style.flexDirection = "column";
-        list.style.gap = "8px";
-
-        for (const itemText of section.items) {
-            const li = document.createElement("li");
-            li.textContent = itemText;
-            list.appendChild(li);
-        }
-        body.appendChild(list);
-    }
-
-    modalBox.appendChild(body);
-}
-
-function installCustomChangelogObserver(): void {
-    if (hasInstalledChangelogObserver || !document.body) return;
-    hasInstalledChangelogObserver = true;
-
-    const observer = new MutationObserver((mutations) => {
-        for (const mutation of mutations) {
-            const target = mutation.target;
-            if (target instanceof HTMLElement && target.closest("#TextAreaChatLog")) {
-                continue;
-            }
-            for (const node of mutation.addedNodes) {
-                patchChangelogModal(node);
-            }
-        }
-    });
-
-    observer.observe(document.body, { childList: true, subtree: true });
-}
-
 bootstrap({
     name: "DOGS",
     fullName: "Devious Obligate Great Stuff",
     key: "DOGS",
     version: MOD_VERSION,
-    repository: MY_GITHUB_REPO_URL,
+    repository: GITHUB_REPO_URL,
     fontFamily: CommonGetFontName(),
     subscreens: {
         DeviousPadlockSubscreen,
@@ -363,12 +233,9 @@ bootstrap({
     localization: {
         locales: {
             default: "en",
-            supported: ["en", "ru"]
+            supported: ["en"]
         },
-        translationsFolderPath: IS_DEV ? "http://localhost:8000/localization" : "https://adyaaagni.github.io/Devious-Obligate-Great-Stuff/localization"
-    },
-    changelog: {
-        data: experimentalChangelog
+        translationsFolderPath: resolveTranslationsFolderPath()
     },
     onReady: initializeDOGS
 });
@@ -377,7 +244,6 @@ function initializeDOGS(): void {
     if (hasInitialized) return;
     hasInitialized = true;
 
-    installCustomChangelogObserver();
     initStorage();
     loadSettingsMenu();
     loadDialogs();
@@ -400,8 +266,9 @@ function initializeDOGS(): void {
             syncStorage();
             const text = document.createElement("p");
             text.style.margin = "0";
+            text.style.cursor = "pointer";
             text.textContent = `DOGS (${MOD_VERSION}) was updated, click here to read changelog`;
-            text.onclick = showChangelogModal;
+            text.onclick = openDogsChangelogModal;
             messagesManager.sendLocal(text);
         });
     }
