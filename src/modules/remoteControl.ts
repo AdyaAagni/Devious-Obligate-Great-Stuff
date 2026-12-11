@@ -1,4 +1,5 @@
 import { modStorage } from "./storage";
+import { applyRemoteControlAppearanceUpdate } from "./deviousPadlock";
 import { getNickname } from "zois-core";
 import { hookFunction, HookPriority } from "zois-core/mod-sdk";
 import { messagesManager } from "zois-core/messaging";
@@ -129,13 +130,7 @@ export function loadRemoteControl(): void {
 				wasChanged: false
 			};
 		}
-		ServerAppearanceLoadFromBundle(
-			Player,
-			Player.AssetFamily,
-			data.bundle,
-			senderNumber
-		);
-		ChatRoomCharacterUpdate(Player);
+		applyRemoteControlAppearanceUpdate(senderNumber, data.bundle);
 		messagesManager.sendLocal(`<b>${senderName} (${senderNumber})</b> remotely changed your appearance.`);
 		if (modStorage.remoteControl.notifyOthers ?? true) {
 			messagesManager.sendAction(`${getNickname(Player)}'s appearance was remotely changed`);
