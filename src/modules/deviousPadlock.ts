@@ -7,7 +7,7 @@ import { getCurrentSubscreen, setSubscreen } from "zois-core/ui";
 import deviousPadlockImage from "images/devious-padlock.png";
 import { cloneDeep, isEqual } from "lodash-es";
 import { DeviousPadlockSettingsSubscreen } from "subscreens/deviousPadlockSettingsSubscreen";
-import { remoteControlIsInteracting } from "./remoteControl";
+import { RemoteConnectMinimumRole, remoteControlIsInteracting } from "./remoteControl";
 import { smartGetItemName } from "zois-core/wardrobe";
 import { SyncPadlockMessageDto } from "dto/syncPadlockMessageDto";
 import { UpdatePadlockMessageDto } from "dto/updatePadlockMessageDto";
@@ -162,13 +162,80 @@ export function hasActiveDeviousPadlocksOnPlayer(): boolean {
 }
 
 /**
- * Returns true when optional Immersive Mode is enabled and actively locking the main DOGS toggle
- * because the player is currently wearing at least one Devious Padlock.
+ * Returns true whenever the user has enabled Immersive Mode.
+ */
+export function isImmersiveModeEnabled(): boolean {
+	return Boolean(modStorage?.deviousPadlock?.immersive);
+}
+
+/**
+ * Maps Devious Padlock's PutPadlockMinimumRole to the matching Remote Control minimum role.
+ * Because Remote Control has no Public tier, Public maps to Friend.
+ */
+export function mapPutMinimumRoleToRemoteRole(
+	putRole?: PutPadlockMinimumRole
+): RemoteConnectMinimumRole {
+	switch (putRole ?? PutPadlockMinimumRole.PUBLIC) {
+		case PutPadlockMinimumRole.OWNER:
+			return RemoteConnectMinimumRole.OWNER;
+		case PutPadlockMinimumRole.LOVER:
+			return RemoteConnectMinimumRole.LOVER;
+		case PutPadlockMinimumRole.WHITELIST:
+			return RemoteConnectMinimumRole.WHITELIST;
+		case PutPadlockMinimumRole.FRIEND:
+		case PutPadlockMinimumRole.PUBLIC:
+		default:
+			return RemoteConnectMinimumRole.FRIEND;
+	}
+}
+
+/**
+ * Enforces all settings required by Immersive Mode whenever it is turned on:
+ * - Devious Padlocks ON
+ * - Remote Control ON with Notify Others ON and minimum role synced to Devious Padlock
+ * - Golden DOGS chatroom icon ON
+ * Returns true if any setting was modified.
+ */
+export function enforceImmersiveSettings(): boolean {
+	if (!modStorage?.deviousPadlock?.immersive) return false;
+	let changed = false;
+
+	if (modStorage.deviousPadlock.state !== true) {
+		modStorage.deviousPadlock.state = true;
+		changed = true;
+	}
+
+	const targetRemoteRole = mapPutMinimumRoleToRemoteRole(modStorage.deviousPadlock.putMinimumRole);
+	modStorage.remoteControl ??= {};
+	if (modStorage.remoteControl.state !== true) {
+		modStorage.remoteControl.state = true;
+		changed = true;
+	}
+	if (modStorage.remoteControl.notifyOthers !== true) {
+		modStorage.remoteControl.notifyOthers = true;
+		changed = true;
+	}
+	if (modStorage.remoteControl.connectMinimumRole !== targetRemoteRole) {
+		modStorage.remoteControl.connectMinimumRole = targetRemoteRole;
+		changed = true;
+	}
+
+	modStorage.misc ??= {};
+	if (modStorage.misc.showRoomIndicator !== true) {
+		modStorage.misc.showRoomIndicator = true;
+		changed = true;
+	}
+
+	return changed;
+}
+
+/**
+ * Returns true when optional Immersive Mode is enabled and actively locking the Immersive Mode
+ * toggle itself because the player is currently wearing at least one Devious Padlock.
  */
 export function isImmersiveLockActive(): boolean {
 	return (
-		Boolean(modStorage.deviousPadlock?.state) &&
-		Boolean(modStorage.deviousPadlock?.immersive) &&
+		Boolean(modStorage?.deviousPadlock?.immersive) &&
 		hasActiveDeviousPadlocksOnPlayer()
 	);
 }
@@ -339,7 +406,7 @@ function installDogsBadgeTapTracker(): void {
 }
 
 function drawDogsRoomIndicator(C: Character, CharX: number, CharY: number, Zoom: number): void {
-	if (!C || modStorage?.misc?.showRoomIndicator === false) return;
+	if (!C || (!isImmersiveModeEnabled() && modStorage?.misc?.showRoomIndicator === false)) return;
 	const hideIconState = (window as unknown as { ChatRoomHideIconState?: number }).ChatRoomHideIconState;
 	if (typeof hideIconState === "number" && hideIconState !== 0) return;
 
@@ -2591,6 +2658,9 @@ export async function loadDeviousPadlock(): Promise<void> {
 	createDeviousPadlock();
 	hasLoadedDeviousPadlock = true;
 	let needsSync = pruneOrphanedSyncEntries();
+	if (enforceImmersiveSettings()) {
+		needsSync = true;
+	}
 	let shouldPushChatRoomUpdate = false;
 
 	Object.keys(modStorage.deviousPadlock.itemGroups ?? {}).forEach((g) => {
