@@ -469,24 +469,6 @@ function isGroupProtectedFromCheatCommands(
 	return !canUnlockPadlock(groupName, Player, target);
 }
 
-function isGroupProtectedFromCheatCommands(
-	groupName: AssetGroupItemName | undefined,
-	target: Character = Player
-): boolean {
-	if (!groupName || !target) return false;
-	if (target.IsPlayer()) {
-		if (!modStorage.deviousPadlock?.state || deviousPadlockTriggerCooldown.state) return false;
-		if (!modStorage.deviousPadlock.itemGroups?.[groupName]) return false;
-	} else {
-		if (!target.DOGS?.deviousPadlock?.state) return false;
-		if (!target.DOGS.deviousPadlock.itemGroups?.[groupName]) return false;
-	}
-	const settings = getPadlockSettings(target, groupName);
-	if (!settings?.preventCheatCommands) return false;
-	if (target.IsPlayer()) return true;
-	return !hasKeyToPadlock(groupName, Player, target);
-}
-
 /**
  * Returns true when a specific slot must be protected right now — either because
  * preventCheatButtons is enabled on that slot, or because a cheat command is currently
@@ -839,14 +821,6 @@ function isLegitLeashLeaveAllowed(): boolean {
 		}
 	}
 	return false;
-}
-
-function isExternalBypassContext(): boolean {
-	return (
-		dogsInternalActionDepth === 0 &&
-		safewordActiveDepth === 0 &&
-		remoteSyncDepth === 0
-	);
 }
 
 const CHEAT_BYPASS_TAUNTS_OTHER = [
@@ -1772,6 +1746,45 @@ export function canUnlockPadlock(groupName: AssetGroupItemName, target1: Charact
 	);
 	if (minimumRole === KeyHolderMinimumRole.LOVER) return isLoverPair(target1, target2) || target2.IsOwnedByCharacter(target1);
 	if (minimumRole === KeyHolderMinimumRole.OWNER) return target2.IsOwnedByCharacter(target1);
+	return false;
+}
+
+/**
+ * Checks padlock item-editing permission by MemberNumber even when the remote actor
+ * (e.g. via /connect Remote Control) is not currently in the same chat room.
+ */
+export function hasKeyToPadlockByMemberNumber(
+	groupName: AssetGroupItemName,
+	actorMemberNumber: number,
+	target: Character = Player
+): boolean {
+	if (!Number.isInteger(actorMemberNumber)) return false;
+	const roomActor = actorMemberNumber === Player.MemberNumber ? Player : getPlayer(actorMemberNumber);
+	if (roomActor) {
+		return hasKeyToPadlock(groupName, roomActor, target);
+	}
+	if (!target.IsPlayer()) return false;
+	const settings = getPadlockSettings(Player, groupName);
+	if (!settings) return false;
+
+	const owner = settings.owner;
+	const minimumRole = settings.minimumRole ?? KeyHolderMinimumRole.EVERYONE_EXCEPT_WEARER;
+	const memberNumbers = settings.memberNumbers ?? [];
+
+	if (actorMemberNumber === owner || memberNumbers.includes(actorMemberNumber)) return true;
+	if (minimumRole === KeyHolderMinimumRole.EVERYONE_EXCEPT_WEARER) return actorMemberNumber !== Player.MemberNumber;
+
+	const isOwner = Player.IsOwnedByMemberNumber(actorMemberNumber);
+	const isLover = Player.IsLoverOfMemberNumber(actorMemberNumber);
+	const isFamily = Player.IsInFamilyOfMemberNumber(actorMemberNumber);
+	const isWhitelisted = Player.WhiteList.includes(actorMemberNumber);
+	const isOnFriendList = Player.FriendList.includes(actorMemberNumber);
+
+	if (minimumRole === KeyHolderMinimumRole.FRIEND) return isOnFriendList || isWhitelisted || isFamily || isLover || isOwner;
+	if (minimumRole === KeyHolderMinimumRole.WHITELIST) return isWhitelisted || isFamily || isLover || isOwner;
+	if (minimumRole === KeyHolderMinimumRole.FAMILY) return isFamily || isLover || isOwner;
+	if (minimumRole === KeyHolderMinimumRole.LOVER) return isLover || isOwner;
+	if (minimumRole === KeyHolderMinimumRole.OWNER) return isOwner;
 	return false;
 }
 
@@ -2961,15 +2974,6 @@ export async function loadDeviousPadlock(): Promise<void> {
 				remoteSyncDepth--;
 			}
 		});
-	});
-
-	safeHookOptional("ChatRoomForceLeave", HookPriority.ADD_BEHAVIOR, (args, next) => {
-		remoteSyncDepth++;
-		try {
-			return next(args);
-		} finally {
-			remoteSyncDepth--;
-		}
 	});
 
 	safeHookOptional("ChatRoomSyncMemberJoin", HookPriority.OBSERVE, (args, next) => {
