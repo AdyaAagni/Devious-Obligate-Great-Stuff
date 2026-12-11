@@ -1,64 +1,69 @@
 name: Deploy DOGS
 
 permissions:
-  contents: write
-  pages: write
-  id-token: write
+contents: write
+pages: write
+id-token: write
 
 on:
-  workflow_dispatch:
+workflow_dispatch:
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        node-version: [20]
-    env:
-      environment: production
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
+build:
+runs-on: ubuntu-latest
+strategy:
+matrix:
+node-version: [20]
+env:
+environment: production
+steps:
+- name: Checkout code
+uses: actions/checkout@v4
 
-      - name: Install pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 9
+  - name: Install pnpm
+    uses: pnpm/action-setup@v4
+    with:
+      version: 9
 
-      - name: Use Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ matrix.node-version }}
-          cache: 'pnpm'
+  - name: Use Node.js ${{ matrix.node-version }}
+    uses: actions/setup-node@v4
+    with:
+      node-version: ${{ matrix.node-version }}
+      cache: 'pnpm'
 
-      - name: Install dependencies
-        run: pnpm i
+  - name: Install dependencies
+    run: pnpm i --no-frozen-lockfile
 
-      - name: Build project
-        run: pnpm build
+  # Runs TypeScript type checking as a non-blocking report to catch BC API changes early
+  - name: Typecheck (report only)
+    continue-on-error: true
+    run: pnpm typecheck
 
-      # Deploys to the root of gh-pages when triggered on the "main" branch,
-      # while preserving the /beta directory from cleanup.
-      - name: Deploy (Main)
-        if: github.ref_name == 'main'
-        uses: JamesIves/github-pages-deploy-action@v4.6.4
-        with:
-          branch: gh-pages
-          folder: dist
-          clean: true
-          clean-exclude: |
-            beta
-            beta/**
-          commit-message: "Deploy DOGS (Main)"
+  - name: Build project
+    run: pnpm build
 
-      # Deploys into /beta/ on gh-pages when triggered on the "beta" branch,
-      # leaving the public main build in the root untouched.
-      - name: Deploy (Beta)
-        if: github.ref_name == 'beta'
-        uses: JamesIves/github-pages-deploy-action@v4.6.4
-        with:
-          branch: gh-pages
-          folder: dist
-          target-folder: beta
-          clean: true
-          commit-message: "Deploy DOGS (Beta)"
+  # Deploys to the root of gh-pages when triggered on the "main" branch,
+  # while preserving the /beta directory from cleanup.
+  - name: Deploy (Main)
+    if: github.ref_name == 'main'
+    uses: JamesIves/github-pages-deploy-action@v4.6.4
+    with:
+      branch: gh-pages
+      folder: dist
+      clean: true
+      clean-exclude: |
+        beta
+        beta/**
+      commit-message: "Deploy DOGS (Main)"
+
+  # Deploys into /beta/ on gh-pages when triggered on the "beta" branch,
+  # leaving the public main build in the root untouched.
+  - name: Deploy (Beta)
+    if: github.ref_name == 'beta'
+    uses: JamesIves/github-pages-deploy-action@v4.6.4
+    with:
+      branch: gh-pages
+      folder: dist
+      target-folder: beta
+      clean: true
+      commit-message: "Deploy DOGS (Beta)"
