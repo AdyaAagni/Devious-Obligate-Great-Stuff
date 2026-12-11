@@ -3,7 +3,13 @@ import { messagesManager } from "zois-core/messaging";
 import { HookPriority } from "zois-core/mod-sdk";
 import { safeHookOptional } from "./safeHook";
 import { RemoteConnectMinimumRole } from "./remoteControl";
-import { PutPadlockMinimumRole, KeyHolderMinimumRole, BasePadlock, DeviousPadlockSettings } from "./deviousPadlock";
+import {
+    PutPadlockMinimumRole,
+    KeyHolderMinimumRole,
+    BasePadlock,
+    DeviousPadlockSettings,
+    enforceImmersiveSettings
+} from "./deviousPadlock";
 import { logger } from "zois-core/logging";
 
 export type SavedItem = {
@@ -290,6 +296,7 @@ function migrateModStorage(): void {
         //@ts-ignore
         delete modStorage.deviousPadlock.permission;
     }
+    enforceImmersiveSettings();
     syncStorage();
 }
 
