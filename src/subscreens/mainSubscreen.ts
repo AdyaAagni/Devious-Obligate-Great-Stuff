@@ -8,7 +8,7 @@ import { ProfilesSubscreen } from "./profilesSubscreen";
 import { Bug, Code2, createElement, GitPullRequest, PenSquare } from "lucide";
 import { getText } from "zois-core/localization";
 import { GITHUB_REPO_URL } from "src/constants";
-import { showChangelogModal } from "zois-core/changelogs";
+import { openDogsChangelogModal } from "modules/changelog";
 import { removeLegacyDeviousPadlocks } from "src/modules/deviousPadlock";
 import { toastsManager } from "zois-core/toasts";
 
@@ -304,7 +304,7 @@ export class MainSubscreen extends BaseSubscreen {
                 text: getText("tooltips.view_changelog"),
                 position: "left"
             },
-            onClick: showChangelogModal
+            onClick: openDogsChangelogModal
         });
 
         // Bondage Club Unlock icon button to safely remove legacy (non-"Honest Lock") Devious Padlocks
