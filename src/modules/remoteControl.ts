@@ -6,19 +6,84 @@ import { safeHookOptional } from "./safeHook";
 import { messagesManager } from "zois-core/messaging";
 import { toastsManager } from "zois-core/toasts";
 import { logger } from "zois-core/logging";
+import { smartGetItemName } from "zois-core/wardrobe";
 
 export let remoteControlIsInteracting: boolean = false;
-export const setRemoteControlIsInteracting = (value: boolean) => remoteControlIsInteracting = value;
+let remoteControlTargetMemberNumber: number | null = null;
+let remoteControlTargetOnlineId: string | null = null;
+export const setRemoteControlIsInteracting = (value: boolean) => {
+	remoteControlIsInteracting = value;
+	if (!value) {
+		remoteControlTargetMemberNumber = null;
+		remoteControlTargetOnlineId = null;
+	}
+};
 export const remoteControlControllers: number[] = [];
 
 // Prevents duplicate remoteControlUpdate requests if the user double-clicks Back/Exit
 let isSendingRemoteControlUpdate: boolean = false;
 
-export enum RemoteConnectMinimumRole {
-	FRIEND = 0,
-	WHITELIST = 1,
-	LOVER = 2,
-	OWNER = 3
+interface RemoteItemSnapshot {
+	assetName: string;
+	displayName: string;
+	signature: string;
+}
+
+function snapshotItemSlots(character: Character): Map<string, RemoteItemSnapshot> {
+	const map = new Map<string, RemoteItemSnapshot>();
+	if (!character || !Array.isArray(character.Appearance)) return map;
+	for (const item of character.Appearance) {
+		const group = item?.Asset?.Group;
+		if (!group || !group.IsItem()) continue;
+		map.set(group.Name, {
+			assetName: item.Asset.Name,
+			displayName: smartGetItemName(item),
+			signature: JSON.stringify({
+				name: item.Asset.Name,
+				color: item.Color ?? null,
+				property: ItemPropertiesCompress(item) ?? null,
+				craft: item.Craft ?? null
+			})
+		});
+	}
+	return map;
+}
+
+function formatItemSummaryList(names: string[], maxItems = 4): string {
+	if (names.length <= maxItems) return names.join(", ");
+	return `${names.slice(0, maxItems).join(", ")} (+${names.length - maxItems} more)`;
+}
+
+function buildRemoteChangeSummary(
+	beforeItems: Map<string, RemoteItemSnapshot>,
+	afterItems: Map<string, RemoteItemSnapshot>
+): string {
+	const added: string[] = [];
+	const removed: string[] = [];
+	const changed: string[] = [];
+
+	for (const [groupName, after] of afterItems.entries()) {
+		const before = beforeItems.get(groupName);
+		if (!before) {
+			added.push(after.displayName);
+		} else if (before.assetName !== after.assetName) {
+			changed.push(after.displayName);
+		} else if (before.signature !== after.signature) {
+			changed.push(after.displayName);
+		}
+	}
+
+	for (const [groupName, before] of beforeItems.entries()) {
+		if (!afterItems.has(groupName)) {
+			removed.push(before.displayName);
+		}
+	}
+
+	const parts: string[] = [];
+	if (added.length > 0) parts.push(`added ${formatItemSummaryList(added)}`);
+	if (removed.length > 0) parts.push(`removed ${formatItemSummaryList(removed)}`);
+	if (changed.length > 0) parts.push(`changed ${formatItemSummaryList(changed)}`);
+	return parts.join("; ");
 }
 
 /**
@@ -131,11 +196,31 @@ export function loadRemoteControl(): void {
 				wasChanged: false
 			};
 		}
+
+		const beforeFullBundle = JSON.stringify(ServerAppearanceBundle(Player.Appearance));
+		const beforeItems = snapshotItemSlots(Player);
+
 		applyRemoteControlAppearanceUpdate(senderNumber, data.bundle);
-		messagesManager.sendLocal(`<b>${senderName} (${senderNumber})</b> remotely changed your appearance.`);
-		if (modStorage.remoteControl.notifyOthers ?? true) {
-			messagesManager.sendAction(`${getNickname(Player)}'s appearance was remotely changed`);
+
+		const afterFullBundle = JSON.stringify(ServerAppearanceBundle(Player.Appearance));
+		const afterItems = snapshotItemSlots(Player);
+		const summary = buildRemoteChangeSummary(beforeItems, afterItems);
+		const appearanceActuallyChanged = beforeFullBundle !== afterFullBundle;
+
+		if (appearanceActuallyChanged) {
+			if (summary) {
+				messagesManager.sendLocal(`<b>${senderName} (${senderNumber})</b> remotely updated your appearance (${summary}).`);
+				if (modStorage.remoteControl.notifyOthers ?? true) {
+					messagesManager.sendAction(`${getNickname(Player)}'s appearance was remotely changed (${summary})`);
+				}
+			} else {
+				messagesManager.sendLocal(`<b>${senderName} (${senderNumber})</b> remotely changed your appearance.`);
+				if (modStorage.remoteControl.notifyOthers ?? true) {
+					messagesManager.sendAction(`${getNickname(Player)}'s appearance was remotely changed`);
+				}
+			}
 		}
+
 		const controllerIndex = remoteControlControllers.indexOf(senderNumber);
 		if (controllerIndex !== -1) {
 			remoteControlControllers.splice(controllerIndex, 1);
@@ -143,6 +228,65 @@ export function loadRemoteControl(): void {
 		return {
 			wasChanged: true
 		};
+	});
+
+	// Suppress local-room BC action/item packets for the remotely controlled character while /connect is open,
+	// so item change messages do not leak into the controller's own chatroom.
+	safeHookOptional("ServerSend", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
+		if (remoteControlIsInteracting && remoteControlTargetMemberNumber !== null) {
+			const [command, data] = args as [string, unknown];
+			if (CommonIsObject(data)) {
+				const payload = data as Record<string, unknown>;
+				if (command === "ChatRoomCharacterItemUpdate" && payload.Target === remoteControlTargetMemberNumber) {
+					return;
+				}
+				if (
+					command === "ChatRoomCharacterUpdate" &&
+					(
+						payload.MemberNumber === remoteControlTargetMemberNumber ||
+						(remoteControlTargetOnlineId !== null && payload.ID === remoteControlTargetOnlineId)
+					)
+				) {
+					return;
+				}
+				if (command === "ChatRoomChat" && (payload.Type === "Action" || payload.Type === "Activity")) {
+					const dict = Array.isArray(payload.Dictionary) ? payload.Dictionary : [];
+					const mentionsRemoteTarget = dict.some((entry) => {
+						if (!CommonIsObject(entry)) return false;
+						const rec = entry as Record<string, unknown>;
+						return (
+							rec.MemberNumber === remoteControlTargetMemberNumber ||
+							rec.TargetCharacter === remoteControlTargetMemberNumber ||
+							rec.DestinationCharacter === remoteControlTargetMemberNumber
+						);
+					});
+					const mentionsSelfAsTarget = dict.some((entry) => {
+						if (!CommonIsObject(entry)) return false;
+						const rec = entry as Record<string, unknown>;
+						return (
+							rec.TargetCharacter === Player.MemberNumber ||
+							rec.DestinationCharacter === Player.MemberNumber ||
+							(
+								(
+									rec.Tag === "DestinationCharacter" ||
+									rec.Tag === "DestinationCharacterName" ||
+									rec.Tag === "TargetCharacter" ||
+									rec.Tag === "TargetCharacterName"
+								) &&
+								rec.MemberNumber === Player.MemberNumber
+							)
+						);
+					});
+					if (
+						mentionsRemoteTarget ||
+						(CurrentCharacter?.MemberNumber === remoteControlTargetMemberNumber && !mentionsSelfAsTarget)
+					) {
+						return;
+					}
+				}
+			}
+		}
+		return next(args);
 	});
 
 	safeHookOptional("DialogMenuButtonBuild", HookPriority.ADD_BEHAVIOR, (args, next) => {
@@ -299,6 +443,8 @@ export function loadRemoteControl(): void {
 				} as ServerAccountDataSynced;
 
 				const C = CharacterLoadOnline(safeBundle, targetNumber);
+				remoteControlTargetMemberNumber = targetNumber;
+				remoteControlTargetOnlineId = safeBundle.ID;
 				setRemoteControlIsInteracting(true);
 				ChatRoomFocusCharacter(C);
 				if (!C.AllowItem) C.AllowItem = true;
