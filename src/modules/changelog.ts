@@ -9,6 +9,7 @@ export const CHANGELOG_ENTRIES: ChangelogSection[] = [
     {
         title: "Experimental 1.04-beta",
         items: [
+            "Fixed the Back button in the Devious Padlock settings menu becoming unresponsive after toggling Immersive Mode or Enable Devious Padlocks.",
             "Fixed Remote Control (/connect) leaking item change actions into the controller's own chatroom — changes are now summarized cleanly in the target player's room instead.",
             "Fixed a false cheat-attempt alert when another player pulls you out of a chatroom on a leash.",
             "Added cheeky chat notices when an unauthorized player (e.g. without DOGS) tampers with a locked item and the Devious Padlock snaps it back.",
