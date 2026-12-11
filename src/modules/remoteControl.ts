@@ -1,5 +1,9 @@
 import { modStorage } from "./storage";
-import { applyRemoteControlAppearanceUpdate } from "./deviousPadlock";
+import {
+	applyRemoteControlAppearanceUpdate,
+	isImmersiveModeEnabled,
+	mapPutMinimumRoleToRemoteRole
+} from "./deviousPadlock";
 import { getNickname } from "zois-core";
 import { HookPriority } from "zois-core/mod-sdk";
 import { safeHookOptional } from "./safeHook";
@@ -97,14 +101,34 @@ function buildRemoteChangeSummary(
  * Checks whether the given member number is allowed to connect via DOGS Remote Control.
  */
 export function hasPermissionForRemoteControl(targetId: number): boolean {
-	if (!modStorage.remoteControl.state) return false;
-	if (modStorage.remoteControl.connectMinimumRole === RemoteConnectMinimumRole.WHITELIST) {
+	const immersive = isImmersiveModeEnabled();
+	if (!immersive && !modStorage.remoteControl.state) return false;
+	const effectiveRole = immersive
+		? mapPutMinimumRoleToRemoteRole(modStorage.deviousPadlock?.putMinimumRole)
+		: modStorage.remoteControl.connectMinimumRole;
+	if (effectiveRole === RemoteConnectMinimumRole.WHITELIST) {
 		return (
 			Player.IsLoverOfMemberNumber(targetId) ||
 			Player.IsOwnedByMemberNumber(targetId) ||
 			Player.WhiteList.includes(targetId)
 		);
 	}
+	if (effectiveRole === RemoteConnectMinimumRole.LOVER) {
+		return (
+			Player.IsLoverOfMemberNumber(targetId) ||
+			Player.IsOwnedByMemberNumber(targetId)
+		);
+	}
+	if (effectiveRole === RemoteConnectMinimumRole.OWNER) {
+		return Player.IsOwnedByMemberNumber(targetId);
+	}
+	return (
+		Player.FriendList.includes(targetId) ||
+		Player.WhiteList.includes(targetId) ||
+		Player.IsLoverOfMemberNumber(targetId) ||
+		Player.IsOwnedByMemberNumber(targetId)
+	);
+}
 	if (modStorage.remoteControl.connectMinimumRole === RemoteConnectMinimumRole.LOVER) {
 		return (
 			Player.IsLoverOfMemberNumber(targetId) ||
@@ -213,16 +237,17 @@ export function loadRemoteControl(): void {
 		const afterItems = snapshotItemSlots(Player);
 		const summary = buildRemoteChangeSummary(beforeItems, afterItems);
 		const appearanceActuallyChanged = beforeFullBundle !== afterFullBundle;
+		const shouldNotifyOthers = isImmersiveModeEnabled() || (modStorage.remoteControl.notifyOthers ?? true);
 
 		if (appearanceActuallyChanged) {
 			if (summary) {
 				messagesManager.sendLocal(`<b>${senderName} (${senderNumber})</b> remotely updated your appearance (${summary}).`);
-				if (modStorage.remoteControl.notifyOthers ?? true) {
+				if (shouldNotifyOthers) {
 					messagesManager.sendAction(`${getNickname(Player)}'s appearance was remotely changed (${summary})`);
 				}
 			} else {
 				messagesManager.sendLocal(`<b>${senderName} (${senderNumber})</b> remotely changed your appearance.`);
-				if (modStorage.remoteControl.notifyOthers ?? true) {
+				if (shouldNotifyOthers) {
 					messagesManager.sendAction(`${getNickname(Player)}'s appearance was remotely changed`);
 				}
 			}
