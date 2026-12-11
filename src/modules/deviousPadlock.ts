@@ -214,45 +214,6 @@ function isOutdatedDogsVersion(version?: string): boolean {
 }
 
 /**
- * Determines whether the given actor is allowed to edit the Member Numbers whitelist on a padlock.
- * Restricted strictly to the lock owner on every Base Lock (and the wearer's Owner on OwnerPadlocks).
- */
-export function canManageMemberNumbers(
-	actor: Character,
-	wearer: Character,
-	padlockOwner: number,
-	baseLock?: BasePadlock
-): boolean {
-	if (actor.MemberNumber === padlockOwner) return true;
-	if (baseLock === BasePadlock.OWNER && wearer.IsOwnedByCharacter(actor)) return true;
-	return false;
-}
-
-let goldenDogsBadgeCanvas: HTMLCanvasElement | null = null;
-let redDogsBadgeCanvas: HTMLCanvasElement | null = null;
-let isBuildingGoldenDogsBadge = false;
-let isBuildingRedDogsBadge = false;
-let handledByPrimaryOverlayHook = false;
-let hasInstalledDogsBadgeTapTracker = false;
-let tappedDogsBadgeMemberNumber: number | null = null;
-let tappedDogsBadgeUntil = 0;
-
-const dogsBadgeHitboxes = new Map<number, { x: number; y: number; size: number; seenAt: number }>();
-
-/**
- * Returns true if the given DOGS version string predates Experimental 1.02.
- */
-function isOutdatedDogsVersion(version?: string): boolean {
-	if (!version || typeof version !== "string") return true;
-	const match = /experimental\s+(\d+)\.(\d+)/i.exec(version.trim());
-	if (!match) return true;
-	const major = Number.parseInt(match[1], 10);
-	const minor = Number.parseInt(match[2], 10);
-	if (!Number.isFinite(major) || !Number.isFinite(minor)) return true;
-	return major < 1 || (major === 1 && minor < 2);
-}
-
-/**
  * Generates and caches a matte-gold (current) or matte-red (outdated) Devious Padlock badge
  * for chatroom overlays with zero per-frame filter overhead.
  */
