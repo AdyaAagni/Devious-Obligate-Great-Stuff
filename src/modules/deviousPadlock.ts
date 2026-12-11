@@ -1805,6 +1805,51 @@ function isLoverPair(a: Character, b: Character): boolean {
 	return false;
 }
 
+/**
+ * Resolves the actual appearance slot group for a padlock or locked item.
+ * When BC checks whether a padlock item itself (which lives in ItemMisc) can be unlocked,
+ * the worn locked item sits on target.FocusGroup.Name.
+ */
+function resolvePadlockGroupName(
+	target: Character | null | undefined,
+	item: Item | null | undefined
+): AssetGroupItemName | undefined {
+	const rawGroup = item?.Asset?.Group?.Name as AssetGroupItemName | undefined;
+	if (!rawGroup) return undefined;
+	if (rawGroup === "ItemMisc" && item?.Asset?.IsLock) {
+		const focusGroup = target?.FocusGroup?.Name as AssetGroupItemName | undefined;
+		if (focusGroup) {
+			return focusGroup;
+		}
+	}
+	return rawGroup;
+}
+
+/**
+ * Returns true when `item` is a DOGS Devious Padlock or an item currently locked by one,
+ * including when BC passes the padlock item itself (Group: ItemMisc) during unlock checks.
+ */
+function isDeviousPadlockOrLockedItem(
+	item: Item | null | undefined,
+	target: Character | null | undefined
+): boolean {
+	if (!item || !target) return false;
+	if (isDeviousLock(item, target)) return true;
+	if (item.Asset?.IsLock) {
+		const focusGroup = target.FocusGroup?.Name as AssetGroupItemName | undefined;
+		if (focusGroup) {
+			const focusItem = InventoryGet(target, focusGroup);
+			if (focusItem && isDeviousLock(focusItem, target)) {
+				return true;
+			}
+			if (getPadlockSettings(target, focusGroup) !== null) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 // Collects vanilla Bondage Club lover member numbers from GetLoversNumbers() and Lovership
 function getVanillaLoverMemberNumbers(character: Character): number[] {
 	const numbers = new Set<number>();
@@ -3226,8 +3271,8 @@ export async function loadDeviousPadlock(): Promise<void> {
 	// Standard DOGS unlock permission check (runs at ADD_BEHAVIOR so external mods are NOT overridden when anti-cheat buttons are disabled)
 	safeHookOptional("DialogCanUnlock", HookPriority.ADD_BEHAVIOR, (args, next) => {
 		const [target, item] = args;
-		const itemGroupName = item?.Asset?.Group?.Name as AssetGroupItemName | undefined;
-		if (itemGroupName && isDeviousLock(item, target) && (target.IsPlayer() || target.DOGS)) {
+		const itemGroupName = resolvePadlockGroupName(target, item);
+		if (itemGroupName && isDeviousPadlockOrLockedItem(item, target) && (target.IsPlayer() || target.DOGS)) {
 			const settings = getPadlockSettings(target, itemGroupName);
 			if (!settings) return next(args);
 			if (isConfiguringLockedItemState(target, item)) {
@@ -3244,11 +3289,11 @@ export async function loadDeviousPadlock(): Promise<void> {
 	// 3) Strictly blocks unauthorized unlock when preventCheatButtons (or an active cheat command guard) is enabled on this slot
 	safeHookOptional("DialogCanUnlock", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
 		const [target, item] = args;
-		const itemGroupName = item?.Asset?.Group?.Name as AssetGroupItemName | undefined;
+		const itemGroupName = resolvePadlockGroupName(target, item);
 		if (
 			target &&
 			itemGroupName &&
-			isDeviousLock(item, target) &&
+			isDeviousPadlockOrLockedItem(item, target) &&
 			(target.IsPlayer() || target.DOGS)
 		) {
 			const settings = getPadlockSettings(target, itemGroupName);
@@ -3311,7 +3356,7 @@ export async function loadDeviousPadlock(): Promise<void> {
 		const [target, itemOrGroupName] = args;
 		const item = typeof itemOrGroupName === "string" ? InventoryGet(target, itemOrGroupName) : itemOrGroupName;
 		const resolvedGroupName = (
-			typeof itemOrGroupName === "string" ? itemOrGroupName : item?.Asset?.Group?.Name
+			typeof itemOrGroupName === "string" ? itemOrGroupName : resolvePadlockGroupName(target, item)
 		) as AssetGroupItemName | undefined;
 
 		if (
@@ -3323,13 +3368,18 @@ export async function loadDeviousPadlock(): Promise<void> {
 			return;
 		}
 
-		if (isDeviousLock(item, target)) {
+		if (isDeviousPadlockOrLockedItem(item, target)) {
+			const groupName = resolvedGroupName;
+			const targetItem = groupName ? InventoryGet(target, groupName) : null;
 			if (item?.Property) {
 				delete item.Property.IsDeviousLock;
 				delete (item.Property as Record<string, unknown>).HonestLock;
 			}
-			if (target?.IsPlayer() && item?.Asset?.Group?.Name) {
-				const groupName = item.Asset.Group.Name as AssetGroupItemName;
+			if (targetItem?.Property) {
+				delete targetItem.Property.IsDeviousLock;
+				delete (targetItem.Property as Record<string, unknown>).HonestLock;
+			}
+			if (target?.IsPlayer() && groupName) {
 				if (
 					modStorage.deviousPadlock?.itemGroups?.[groupName] &&
 					(canUnlockPadlock(groupName, Player, Player) || safewordActiveDepth > 0)
