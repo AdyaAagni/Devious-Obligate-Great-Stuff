@@ -1,6 +1,7 @@
 import { ModStorage, modStorage, SavedItem, syncStorage } from "./storage";
 import { colorsEqual, getNickname, getPlayer, MOD_DATA, waitFor } from "zois-core";
-import { hookFunction, HookPriority } from "zois-core/mod-sdk";
+import { HookPriority } from "zois-core/mod-sdk";
+import { safeHookOptional } from "./safeHook";
 import { messagesManager } from "zois-core/messaging";
 import { getCurrentSubscreen, setSubscreen } from "zois-core/ui";
 import deviousPadlockImage from "images/devious-padlock.png";
@@ -16,7 +17,8 @@ import {
 	DEVIOUS_PADLOCK_ITEM_PROPERTIES_TO_COMPARE,
 	DEVIOUS_PADLOCK_MAX_TRIGGER_COUNT,
 	DEVIOUS_PADLOCK_MINIMUM_FIRST_TRIGGER_INTERVAL,
-	KNOWN_CHEAT_COMMANDS
+	KNOWN_CHEAT_COMMANDS,
+	MIN_RECOMMENDED_DOGS_VERSION
 } from "src/constants";
 import { logger } from "zois-core/logging";
 import { getText } from "zois-core/localization";
@@ -166,6 +168,48 @@ export function isImmersiveLockActive(): boolean {
 		Boolean(modStorage.deviousPadlock?.state) &&
 		Boolean(modStorage.deviousPadlock?.immersive) &&
 		hasActiveDeviousPadlocksOnPlayer()
+	);
+}
+
+/**
+ * Determines whether the given actor is allowed to edit the Member Numbers whitelist on a padlock.
+ * Restricted strictly to the lock owner on every Base Lock (and the wearer's Owner on OwnerPadlocks).
+ */
+export function canManageMemberNumbers(
+	actor: Character,
+	wearer: Character,
+	padlockOwner: number,
+	baseLock?: BasePadlock
+): boolean {
+	if (actor.MemberNumber === padlockOwner) return true;
+	if (baseLock === BasePadlock.OWNER && wearer.IsOwnedByCharacter(actor)) return true;
+	return false;
+}
+
+let goldenDogsBadgeCanvas: HTMLCanvasElement | null = null;
+let redDogsBadgeCanvas: HTMLCanvasElement | null = null;
+let isBuildingGoldenDogsBadge = false;
+let isBuildingRedDogsBadge = false;
+let handledByPrimaryOverlayHook = false;
+let hasInstalledDogsBadgeTapTracker = false;
+let tappedDogsBadgeMemberNumber: number | null = null;
+let tappedDogsBadgeUntil = 0;
+
+const dogsBadgeHitboxes = new Map<number, { x: number; y: number; size: number; seenAt: number }>();
+
+/**
+ * Returns true if the given DOGS version string predates the minimum recommended version.
+ */
+function isOutdatedDogsVersion(version?: string): boolean {
+	if (!version || typeof version !== "string") return true;
+	const match = /experimental\s+(\d+)\.(\d+)/i.exec(version.trim());
+	if (!match) return true;
+	const major = Number.parseInt(match[1], 10);
+	const minor = Number.parseInt(match[2], 10);
+	if (!Number.isFinite(major) || !Number.isFinite(minor)) return true;
+	return (
+		major < MIN_RECOMMENDED_DOGS_VERSION.major ||
+		(major === MIN_RECOMMENDED_DOGS_VERSION.major && minor < MIN_RECOMMENDED_DOGS_VERSION.minor)
 	);
 }
 
@@ -970,20 +1014,6 @@ function pruneRoomCaches(): void {
 		if (!presentMembers.has(memberNum)) {
 			dogsBadgeHitboxes.delete(memberNum);
 		}
-	}
-}
-
-function safeHookOptional(
-	fnName: string,
-	priority: HookPriority,
-	callback: (args: any[], next: (args: any[]) => any) => any
-): void {
-	try {
-		const globalRecord = window as unknown as Record<string, unknown>;
-		if (typeof globalRecord[fnName] !== "function") return;
-		hookFunction(fnName as Parameters<typeof hookFunction>[0], priority, callback as never);
-	} catch (error) {
-		logger.warn(`Optional hook skipped for ${fnName}:`, error);
 	}
 }
 
@@ -2551,10 +2581,12 @@ export async function loadDeviousPadlock(): Promise<void> {
 		getCurrentSubscreen()?.resize?.();
 	};
 
-	ServerPlayerChatRoom.register({
-		screen: "InspectDeviousPadlock" as ScreenName,
-		callback: () => getCurrentSubscreen() instanceof DeviousPadlockSettingsSubscreen
-	});
+	if (typeof ServerPlayerChatRoom?.register === "function") {
+		ServerPlayerChatRoom.register({
+			screen: "InspectDeviousPadlock" as ScreenName,
+			callback: () => getCurrentSubscreen() instanceof DeviousPadlockSettingsSubscreen
+		});
+	}
 
 	messagesManager.onPacket("putDeviousPadlock", (data, sender) => {
 		const payload = data as { groupName?: string; targetMemberNumber?: number } | undefined;
@@ -2686,7 +2718,7 @@ export async function loadDeviousPadlock(): Promise<void> {
 
 	Object.values(BasePadlock).forEach((baseLock) => {
 		if (baseLock === BasePadlock.LOVERS) return;
-		hookFunction(`InventoryItemMisc${baseLock}DrawHook`, HookPriority.ADD_BEHAVIOR, (args, next) => {
+		safeHookOptional(`InventoryItemMisc${baseLock}DrawHook`, HookPriority.ADD_BEHAVIOR, (args, next) => {
 			if (!CurrentCharacter || !CurrentCharacter.FocusGroup) return next(args);
 			const item = InventoryGet(CurrentCharacter, CurrentCharacter.FocusGroup.Name);
 			if (item && isDeviousLock(item, CurrentCharacter) && (CurrentCharacter.IsPlayer() || CurrentCharacter.DOGS)) {
@@ -2698,7 +2730,7 @@ export async function loadDeviousPadlock(): Promise<void> {
 	});
 
 	// Standard DOGS unlock permission check (runs at ADD_BEHAVIOR so external mods are NOT overridden when anti-cheat buttons are disabled)
-	hookFunction("DialogCanUnlock", HookPriority.ADD_BEHAVIOR, (args, next) => {
+	safeHookOptional("DialogCanUnlock", HookPriority.ADD_BEHAVIOR, (args, next) => {
 		const [target, item] = args;
 		const itemGroupName = item?.Asset?.Group?.Name as AssetGroupItemName | undefined;
 		if (itemGroupName && isDeviousLock(item, target) && (target.IsPlayer() || target.DOGS)) {
@@ -2710,7 +2742,7 @@ export async function loadDeviousPadlock(): Promise<void> {
 	});
 
 	// Strict OVERRIDE_BEHAVIOR unlock block ONLY when preventCheatButtons (or an active cheat command guard) is enabled on this slot
-	hookFunction("DialogCanUnlock", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
+	safeHookOptional("DialogCanUnlock", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
 		const [target, item] = args;
 		const itemGroupName = item?.Asset?.Group?.Name as AssetGroupItemName | undefined;
 		if (
@@ -2742,7 +2774,7 @@ export async function loadDeviousPadlock(): Promise<void> {
 		return next(args);
 	});
 
-	hookFunction("InventoryUnlock", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
+	safeHookOptional("InventoryUnlock", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
 		const [target, itemOrGroupName] = args;
 		const item = typeof itemOrGroupName === "string" ? InventoryGet(target, itemOrGroupName) : itemOrGroupName;
 		const resolvedGroupName = (
@@ -2975,7 +3007,7 @@ export async function loadDeviousPadlock(): Promise<void> {
 		return next(args);
 	});
 
-	hookFunction("InventoryLock", HookPriority.ADD_BEHAVIOR, (args, next) => {
+	safeHookOptional("InventoryLock", HookPriority.ADD_BEHAVIOR, (args, next) => {
 		const [C, Item, Lock, MemberNumber] = args as [Character, Item | AssetGroupName, Item | AssetLockType, null | number | string];
 		const lockName = typeof Lock === "string" ? Lock : Lock?.Asset?.Name;
 		if (lockName === deviousPadlock.Name) {
@@ -3012,7 +3044,7 @@ export async function loadDeviousPadlock(): Promise<void> {
 		return next(args);
 	});
 
-	hookFunction("ItemPropertiesCompress", HookPriority.ADD_BEHAVIOR, (args, next) => {
+	safeHookOptional("ItemPropertiesCompress", HookPriority.ADD_BEHAVIOR, (args, next) => {
 		const item = args[0] as Item | undefined;
 		const result = next(args);
 
@@ -3031,7 +3063,7 @@ export async function loadDeviousPadlock(): Promise<void> {
 		return result;
 	});
 
-	hookFunction("ItemPropertiesDecompress", HookPriority.ADD_BEHAVIOR, (args, next) => {
+	safeHookOptional("ItemPropertiesDecompress", HookPriority.ADD_BEHAVIOR, (args, next) => {
 		const item = args[0] as Item | undefined;
 		const properties = args[1] as ItemPropertiesMinimized | undefined;
 		const result = next(args);
@@ -3063,7 +3095,7 @@ export async function loadDeviousPadlock(): Promise<void> {
 		return result;
 	});
 
-	hookFunction("DialogSetStatus", HookPriority.ADD_BEHAVIOR, (args, next) => {
+	safeHookOptional("DialogSetStatus", HookPriority.ADD_BEHAVIOR, (args, next) => {
 		const C = CurrentCharacter!;
 		const [status] = args;
 		if (
@@ -3081,7 +3113,7 @@ export async function loadDeviousPadlock(): Promise<void> {
 		return next(args);
 	});
 
-	hookFunction("ChatRoomSync", HookPriority.OBSERVE, (args, next) => {
+	safeHookOptional("ChatRoomSync", HookPriority.OBSERVE, (args, next) => {
 		let ret: unknown;
 		remoteSyncDepth++;
 		try {
@@ -3100,7 +3132,7 @@ export async function loadDeviousPadlock(): Promise<void> {
 		return ret;
 	});
 
-	hookFunction("ChatRoomCharacterItemUpdate", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
+	safeHookOptional("ChatRoomCharacterItemUpdate", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
 		if (remoteControlIsInteracting) return next(args);
 		const target = args[0] as Character | undefined;
 		const groupName = args[1] as AssetGroupItemName | undefined;
@@ -3161,7 +3193,7 @@ export async function loadDeviousPadlock(): Promise<void> {
 		return ret;
 	});
 
-	hookFunction("ChatRoomSyncItem", HookPriority.OBSERVE, (args, next) => {
+	safeHookOptional("ChatRoomSyncItem", HookPriority.OBSERVE, (args, next) => {
 		remoteSyncDepth++;
 		try {
 			next(args);
@@ -3179,7 +3211,7 @@ export async function loadDeviousPadlock(): Promise<void> {
 		onAppearanceChange(target1, targetChar);
 	});
 
-	hookFunction("ChatRoomSyncSingle", HookPriority.OBSERVE, (args, next) => {
+	safeHookOptional("ChatRoomSyncSingle", HookPriority.OBSERVE, (args, next) => {
 		remoteSyncDepth++;
 		try {
 			next(args);
@@ -3196,7 +3228,7 @@ export async function loadDeviousPadlock(): Promise<void> {
 		onAppearanceChange(target1, targetChar);
 	});
 
-	hookFunction("ElementButton.CreateForAsset", HookPriority.OBSERVE, (args, next) => {
+	safeHookOptional("ElementButton.CreateForAsset", HookPriority.OBSERVE, (args, next) => {
 		args[4] ??= {};
 		const asset: Asset = "Asset" in args[1] ? args[1].Asset : args[1];
 		switch (asset.Name) {
@@ -3207,7 +3239,7 @@ export async function loadDeviousPadlock(): Promise<void> {
 		return next(args);
 	});
 
-	hookFunction("DialogInventoryAdd", HookPriority.ADD_BEHAVIOR, (args, next) => {
+	safeHookOptional("DialogInventoryAdd", HookPriority.ADD_BEHAVIOR, (args, next) => {
 		const [C, item] = args;
 		const asset = item.Asset;
 
@@ -3225,7 +3257,7 @@ export async function loadDeviousPadlock(): Promise<void> {
 		tooltipText: string;
 	}
 
-	hookFunction("DialogGetLockIcon", HookPriority.ADD_BEHAVIOR, (args, next) => {
+	safeHookOptional("DialogGetLockIcon", HookPriority.ADD_BEHAVIOR, (args, next) => {
 		const item: Item = args[0];
 		if (InventoryItemHasEffect(item, "Lock")) {
 			if (isDeviousLock(item, CurrentCharacter)) {
@@ -3243,32 +3275,32 @@ export async function loadDeviousPadlock(): Promise<void> {
 		return next(args);
 	});
 
-	hookFunction("InventoryIsPermissionBlocked", HookPriority.ADD_BEHAVIOR, (args, next) => {
+	safeHookOptional("InventoryIsPermissionBlocked", HookPriority.ADD_BEHAVIOR, (args, next) => {
 		const [C, AssetName, AssetGroup] = args;
 		if (AssetName === deviousPadlock.Name) return !canPutDeviousPadlock(AssetGroup as AssetGroupItemName, Player, C);
 		return next(args);
 	});
 
-	hookFunction("InventoryTogglePermission", HookPriority.ADD_BEHAVIOR, (args, next) => {
+	safeHookOptional("InventoryTogglePermission", HookPriority.ADD_BEHAVIOR, (args, next) => {
 		const item: Item = args[0];
 		if (item.Asset.Name === deviousPadlock.Name) return undefined as never;
 		return next(args);
 	});
 
-	hookFunction("DrawPreviewIcons", HookPriority.ADD_BEHAVIOR, (args, next) => {
+	safeHookOptional("DrawPreviewIcons", HookPriority.ADD_BEHAVIOR, (args, next) => {
 		const icons = args[0];
 		if (CommonIsArray(icons)) args[0] = icons.map((i: InventoryIcon | DeviousInventoryIcon) => typeof i === "string" ? i : i.name as InventoryIcon);
 		return next(args);
 	});
 
-	hookFunction("DrawImageResize", HookPriority.ADD_BEHAVIOR, (args, next) => {
+	safeHookOptional("DrawImageResize", HookPriority.ADD_BEHAVIOR, (args, next) => {
 		if (args[0] === `Assets/Female3DCG/ItemMisc/Preview/${deviousPadlock.Name}.png`) {
 			args[0] = deviousPadlockImage;
 		}
 		return next(args);
 	});
 
-	hookFunction("DialogExtendItem", HookPriority.ADD_BEHAVIOR, (args, next) => {
+	safeHookOptional("DialogExtendItem", HookPriority.ADD_BEHAVIOR, (args, next) => {
 		const [, sourceItem] = args;
 		const target = CurrentCharacter;
 		if (isDeviousLock(sourceItem, target) && (!target || target.IsPlayer() || target.DOGS)) {
@@ -3288,7 +3320,7 @@ export async function loadDeviousPadlock(): Promise<void> {
 		return next(args);
 	});
 
-	hookFunction("CommandExecute", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
+	safeHookOptional("CommandExecute", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
 		if (checkAndBlockCheatCommand(args[0])) {
 			return true;
 		}
@@ -3298,7 +3330,7 @@ export async function loadDeviousPadlock(): Promise<void> {
 	// Intercept outgoing ServerSend packets to:
 	// 1) Block direct mod bypasses (e.g. BCC sending ChatRoomLeave / ChatRoomCharacterItemUpdate / ChatRoomCharacterUpdate directly)
 	// 2) Replace DeviousPadlock asset references in chat actions with plain text for non-DOGS players
-	hookFunction("ServerSend", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
+	safeHookOptional("ServerSend", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
 		try {
 			const [command, data] = args as [string, unknown];
 
@@ -3435,7 +3467,7 @@ export async function loadDeviousPadlock(): Promise<void> {
 		return ret;
 	});
 
-	hookFunction("TextLoad", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
+	safeHookOptional("TextLoad", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
 		if ((CurrentScreen as string) === "InspectDeviousPadlock") {
 			return undefined as never;
 		}
