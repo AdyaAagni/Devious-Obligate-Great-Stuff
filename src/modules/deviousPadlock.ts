@@ -116,9 +116,12 @@ let suppressSelfSyncUntil = 0;
 let dogsInternalActionDepth = 0;
 let safewordActiveDepth = 0;
 let remoteSyncDepth = 0;
+let ownershipCeremonyDepth = 0;
 let lastCheatBypassNoticeTime = 0;
 let lastItemTamperNoticeTime = 0;
 let legitLeashLeaveUntil = 0;
+let lastKnownOwnershipStage: number | null = null;
+let lastKnownOwnerMemberNumber: number | null = null;
 let hasInstalledCheatCommandKeyGuard = false;
 let activeCheatCommandUntil = 0;
 let activeCheatCommandTargetNumber: number | null = null;
@@ -871,408 +874,137 @@ function isExternalBypassContext(): boolean {
 	return (
 		dogsInternalActionDepth === 0 &&
 		safewordActiveDepth === 0 &&
-		remoteSyncDepth === 0
+		remoteSyncDepth === 0 &&
+		ownershipCeremonyDepth === 0
 	);
 }
 
 /**
- * Returns true when the player is legitimately being pulled out of a chatroom on a leash
- * (e.g. leash holder left the room or sent a BC Leash beep), preventing false cheat alerts.
+ * Cleanly removes a previous non-SlaveCollar Devious Padlock on ItemNeck during the
+ * Trial -> Full Ownership ceremony so Bondage Club can equip the official SlaveCollar
+ * without triggering anti-cheat or restore loops.
  */
-function isLegitLeashLeaveAllowed(): boolean {
-	if (Date.now() < legitLeashLeaveUntil) return true;
-	const leashHolder = (window as unknown as { ChatRoomLeashPlayer?: number | null }).ChatRoomLeashPlayer;
-	if (typeof leashHolder === "number" && leashHolder > 0) {
-		if (!Array.isArray(ChatRoomCharacter) || !ChatRoomCharacter.some((c) => c.MemberNumber === leashHolder)) {
-			return true;
+function releasePreviousCollarForFullOwnership(announceInRoom: boolean): boolean {
+	const itemGroups = modStorage.deviousPadlock?.itemGroups;
+	const neckEntry = itemGroups?.ItemNeck;
+	if (!neckEntry || neckEntry.item?.name === "SlaveCollar") return false;
+
+	const currentNeckItem = InventoryGet(Player, "ItemNeck");
+	let unlockedOldCollar = false;
+
+	delete itemGroups.ItemNeck;
+	unsyncItemGroups(["ItemNeck"], false);
+	missingProtectedLockSince.delete("ItemNeck");
+	pendingRemoteDeviousPadlocks.delete("ItemNeck");
+
+	if (currentNeckItem && currentNeckItem.Asset?.Name !== "SlaveCollar") {
+		if (currentNeckItem.Property) {
+			delete currentNeckItem.Property.IsDeviousLock;
+			delete (currentNeckItem.Property as Record<string, unknown>).HonestLock;
+		}
+		if (currentNeckItem.Property?.LockedBy) {
+			runDogsInternalAction(() => InventoryUnlock(Player, "ItemNeck"));
+			unlockedOldCollar = true;
 		}
 	}
-	return false;
-}
 
-const CHEAT_BYPASS_TAUNTS_OTHER = [
-	(actor: string, victim: string) => `${actor} tried to hack ${victim}'s devious padlock — nice try, cheater, better luck next time!`,
-	(actor: string, victim: string) => `${actor} tried to break open ${victim}'s devious padlock, but it just laughed in their face. Pathetic.`,
-	(actor: string, victim: string) => `${actor} tried to force ${victim}'s devious padlock open — did you really think cheap cheats would work here?`,
-	(actor: string, victim: string) => `${actor} tried to tamper with ${victim}'s devious padlock — hands off, cheater! No key, no mercy.`,
-	(actor: string, victim: string) => `${actor} tried to cheat ${victim}'s devious padlock off, only to fail miserably. Keep dreaming.`,
-	(actor: string, victim: string) => `${actor} tried to pick ${victim}'s devious padlock with dirty tricks — denied! Stay mad.`
-] as const;
-
-const CHEAT_BYPASS_TAUNTS_SELF = [
-	(actor: string) => `${actor} tried to hack their own devious padlock — nice try, cheater, you're not going anywhere!`,
-	(actor: string) => `${actor} tried to break open their devious padlock, but it snapped shut even tighter. Pathetic.`,
-	(actor: string) => `${actor} tried to cheat their way out of a devious padlock — did you really think it would be that easy?`,
-	(actor: string) => `${actor} tried to tamper with their devious padlock — denied! Be a good captive and stay locked.`,
-	(actor: string) => `${actor} tried to force their devious padlock open with dirty tricks, only to fail miserably.`
-] as const;
-
-const CHEAT_COMMAND_TAUNTS = [
-	(actor: string, cmd: string) => `${actor} tried to cheat their way out with ${cmd} — nice try, you're staying right where you belong!`,
-	(actor: string, cmd: string) => `${actor} tried to hack the devious padlock using ${cmd}, only to get mocked by the lock. Pathetic.`,
-	(actor: string, cmd: string) => `${actor} tried using ${cmd} to escape a devious padlock — did you really think cheap tricks would save you?`,
-	(actor: string, cmd: string) => `${actor} tried to sneak out with ${cmd} — denied! No key, no escape.`,
-	(actor: string, cmd: string) => `${actor} tried to cheat with ${cmd}, but the devious padlock laughed in their face.`
-] as const;
-
-const ITEM_TAMPER_REVERT_TAUNTS_OTHER = [
-	(actor: string, wearer: string, items: string) => `${actor} tried to mess with ${wearer}'s ${items}, but the devious padlock stubbornly snapped everything right back — nice try, no key!`,
-	(actor: string, wearer: string, items: string) => `${actor} fumbled with ${wearer}'s ${items}, only for the devious padlock to undo every change with a smug click.`,
-	(actor: string, wearer: string, items: string) => `${actor} thought they could tamper with ${wearer}'s ${items} — denied! The devious padlock doesn't take orders without a key.`,
-	(actor: string, wearer: string, items: string) => `${actor} poked at ${wearer}'s ${items}, but the devious padlock just laughed and put everything right back where it belongs.`,
-	(actor: string, wearer: string, items: string) => `${actor} tried to sneak changes onto ${wearer}'s ${items}, but the devious padlock wasn't having it. Hands off!`
-] as const;
-
-const ITEM_TAMPER_REVERT_TAUNTS_SELF = [
-	(wearer: string, items: string) => `${wearer} tried to meddle with their own ${items}, but the devious padlock snapped everything right back — no key, no luck!`,
-	(wearer: string, items: string) => `${wearer} fumbled with their ${items}, only for the devious padlock to smugly undo every change.`,
-	(wearer: string, items: string) => `The devious padlock on ${wearer}'s ${items} refused to budge and snapped everything right back where it belongs.`
-] as const;
-
-function pickRandomTaunt<T>(taunts: readonly T[]): T {
-	return taunts[Math.floor(Math.random() * taunts.length)];
-}
-
-function notifyCheatBypassAttempt(_actionLabel: string, target: Character = Player): void {
-	const now = Date.now();
-	// Throttle notifications so rapid clicks or batch mod loops never trigger ErrorRateLimited
-	if (now - lastCheatBypassNoticeTime < 4000) return;
-	lastCheatBypassNoticeTime = now;
-	if (ServerPlayerIsInChatRoom()) {
-		const actor = getNickname(Player);
-		if (target.IsPlayer()) {
-			messagesManager.sendAction(pickRandomTaunt(CHEAT_BYPASS_TAUNTS_SELF)(actor));
-		} else {
-			messagesManager.sendAction(pickRandomTaunt(CHEAT_BYPASS_TAUNTS_OTHER)(actor, getNickname(target)));
-		}
+	refreshProtectedItemsCache(Player);
+	if (unlockedOldCollar) {
+		runDogsInternalAction(() => CharacterRefresh(Player, false));
+		scheduleAppearancePush(250);
 	}
-}
+	scheduleStorageSync(250);
 
-function resolveCommandTargetCharacter(commandArgs: string[]): Character | null {
-	if (!Array.isArray(ChatRoomCharacter) || commandArgs.length === 0) return null;
-	const firstArg = commandArgs[0]?.trim();
-	if (!firstArg) return null;
-
-	if (/^\d+$/.test(firstArg)) {
-		const num = Number.parseInt(firstArg, 10);
-		const byNumber = ChatRoomCharacter.find((c) => c.MemberNumber === num);
-		if (byNumber) return byNumber;
-	}
-
-	const lowerArg = firstArg.toLowerCase();
-	const byName = ChatRoomCharacter.find((c) => {
-		const nick = getNickname(c)?.toLowerCase();
-		const name = c.Name?.toLowerCase();
-		return nick === lowerArg || name === lowerArg;
-	});
-	return byName ?? null;
-}
-
-function checkAndBlockCheatCommand(rawMessage: unknown): boolean {
-	if (typeof rawMessage !== "string") return false;
-
-	const trimmed = rawMessage.trim();
-	if (!trimmed.startsWith("/")) return false;
-
-	const parts = trimmed.split(/\s+/);
-	const commandWord = parts[0].toLowerCase();
-	if (!KNOWN_CHEAT_COMMANDS.includes(commandWord)) return false;
-
-	// Room-leave / teleport commands affect escaping the entire room
-	if (ROOM_LEAVE_CHEAT_COMMANDS.has(commandWord)) {
-		if (!hasPreventCheatCommandsActive(Player, Player)) return false;
-		const now = Date.now();
-		if (now - lastCheatBypassNoticeTime >= 1500) {
-			lastCheatBypassNoticeTime = now;
-			if (ServerPlayerIsInChatRoom()) {
-				messagesManager.sendAction(pickRandomTaunt(CHEAT_COMMAND_TAUNTS)(getNickname(Player), commandWord));
-			}
-		}
-		return true;
-	}
-
-	const explicitTarget = resolveCommandTargetCharacter(parts.slice(1));
-	const target: Character = explicitTarget ?? Player;
-
-	// If the local player is bound/helpless and wears a lock with preventCheatCommands, block them from cheating others too
-	if (!target.IsPlayer() && !Player.CanInteract() && hasPreventCheatCommandsActive(Player, Player)) {
-		const now = Date.now();
-		if (now - lastCheatBypassNoticeTime >= 1500) {
-			lastCheatBypassNoticeTime = now;
-			if (ServerPlayerIsInChatRoom()) {
-				messagesManager.sendAction(pickRandomTaunt(CHEAT_COMMAND_TAUNTS)(getNickname(Player), commandWord));
-			}
-		}
-		return true;
-	}
-
-	if (!hasPreventCheatCommandsActive(target, Player)) {
-		return false;
-	}
-
-	// Only allow selective per-slot shielding for explicit removal commands targeting ANOTHER player
-	// who also wears unprotected restraints; ALWAYS block self-commands (like /wardrobe, /release, etc.) outright!
-	if (
-		!target.IsPlayer() &&
-		SELECTIVE_REMOTE_REMOVAL_COMMANDS.has(commandWord) &&
-		hasUnprotectedWornRestraintsOrLocks(target)
-	) {
-		refreshProtectedItemsCache(target);
-		activeCheatCommandUntil = Date.now() + 2500;
-		activeCheatCommandTargetNumber = typeof target.MemberNumber === "number" ? target.MemberNumber : null;
-		return false;
-	}
-
-	const now = Date.now();
-	if (now - lastCheatBypassNoticeTime >= 1500) {
-		lastCheatBypassNoticeTime = now;
-		if (ServerPlayerIsInChatRoom()) {
-			if (target.IsPlayer()) {
-				messagesManager.sendAction(pickRandomTaunt(CHEAT_COMMAND_TAUNTS)(getNickname(Player), commandWord));
-			} else {
-				messagesManager.sendAction(pickRandomTaunt(CHEAT_BYPASS_TAUNTS_OTHER)(getNickname(Player), getNickname(target)));
-			}
-		}
+	messagesManager.sendLocal(
+		"DOGS: Your previous collar's Devious Padlock was cleanly removed for the Full Ownership (Slave Collar) ceremony. Your Owner can lock your new Slave Collar whenever they wish."
+	);
+	if (announceInRoom && ServerPlayerIsInChatRoom()) {
+		messagesManager.sendAction(
+			`The devious padlock on ${getNickname(Player)}'s previous collar was removed for the full ownership ceremony`
+		);
 	}
 	return true;
 }
 
-function resolveCharacterFromUpdatePayload(data: Record<string, unknown>): Character | null {
-	if (typeof data.MemberNumber === "number") {
-		if (data.MemberNumber === Player.MemberNumber) return Player;
-		return getPlayer(data.MemberNumber) ?? null;
-	}
-	if (typeof data.ID === "string" && data.ID !== "") {
-		if (Player.OnlineID && data.ID === Player.OnlineID) return Player;
-		if (Array.isArray(ChatRoomCharacter)) {
-			const found = ChatRoomCharacter.find((c) => c.OnlineID === data.ID);
-			if (found) return found;
-		}
-	}
-	return null;
-}
+/**
+ * Cleans up OwnerPadlocks and SlaveCollar locks live in the room whenever ownership ends,
+ * and handles live Trial -> Full Ownership collar transitions.
+ */
+function syncOwnershipTransitions(fromCeremonyHook = false): void {
+	const currStage = typeof Player?.Ownership?.Stage === "number" ? Player.Ownership.Stage : null;
+	const currOwner = typeof Player?.Ownership?.MemberNumber === "number" ? Player.Ownership.MemberNumber : null;
+	const prevStage = lastKnownOwnershipStage;
+	const prevOwner = lastKnownOwnerMemberNumber;
 
-function pruneRoomCaches(): void {
-	const presentMembers = new Set<number>();
-	if (typeof Player?.MemberNumber === "number") {
-		presentMembers.add(Player.MemberNumber);
+	lastKnownOwnershipStage = currStage;
+	lastKnownOwnerMemberNumber = currOwner;
+
+	const itemGroups = modStorage?.deviousPadlock?.itemGroups;
+	if (!itemGroups) return;
+
+	// 1. Trial -> Full Ownership transition: release any prior non-SlaveCollar Devious Padlock on ItemNeck
+	const transitionedToFullOwnership = currStage === 1 && (prevStage !== 1 || fromCeremonyHook);
+	if (transitionedToFullOwnership) {
+		releasePreviousCollarForFullOwnership(true);
 	}
-	if (Array.isArray(ChatRoomCharacter)) {
-		for (const c of ChatRoomCharacter) {
-			if (typeof c?.MemberNumber === "number") {
-				presentMembers.add(c.MemberNumber);
+
+	// 2. Ownership ended / broken: cleanly unlock any OwnerPadlocks and SlaveCollar locks live
+	const ownershipEnded =
+		(prevOwner !== null && currOwner === null) ||
+		(fromCeremonyHook && Player.IsOwned() === false);
+	if (ownershipEnded) {
+		const groupsToClear: AssetGroupItemName[] = [];
+		for (const rawGroup of Object.keys(itemGroups)) {
+			const groupName = rawGroup as AssetGroupItemName;
+			const entry = itemGroups[groupName];
+			const settings = getPadlockSettings(Player, groupName);
+			if (!entry || !settings) continue;
+			if (
+				settings.baseLock === BasePadlock.OWNER ||
+				(groupName === "ItemNeck" && entry.item?.name === "SlaveCollar")
+			) {
+				groupsToClear.push(groupName);
 			}
 		}
-	}
-	for (const memberNum of [...lastKnownProtectedItems.keys()]) {
-		if (!presentMembers.has(memberNum)) {
-			lastKnownProtectedItems.delete(memberNum);
-		}
-	}
-	for (const memberNum of [...dogsBadgeHitboxes.keys()]) {
-		if (!presentMembers.has(memberNum)) {
-			dogsBadgeHitboxes.delete(memberNum);
-		}
-	}
-}
 
-/**
- * Capture-phase Enter guard on #InputChat so cheat mods that intercept keydown before
- * ChatRoomSendChat/CommandExecute cannot sneak commands like /wardrobe or /leave past DOGS.
- */
-function installCheatCommandKeyGuard(): void {
-	if (hasInstalledCheatCommandKeyGuard) return;
-	hasInstalledCheatCommandKeyGuard = true;
-	window.addEventListener("keydown", (event: KeyboardEvent) => {
-		if (event.key !== "Enter" || event.shiftKey) return;
-		const activeEl = document.activeElement as (HTMLInputElement | HTMLTextAreaElement | null);
-		if (!activeEl || activeEl.id !== "InputChat") return;
-		if (checkAndBlockCheatCommand(activeEl.value)) {
-			event.preventDefault();
-			event.stopImmediatePropagation();
-			activeEl.value = "";
-		}
-	}, true);
-}
+		if (groupsToClear.length > 0) {
+			let unlockedAnyItem = false;
+			for (const groupName of groupsToClear) {
+				delete itemGroups[groupName];
+				unsyncItemGroups([groupName], false);
+				missingProtectedLockSince.delete(groupName);
+				pendingRemoteDeviousPadlocks.delete(groupName);
 
-function scheduleAppearancePush(delayMs = 800): void {
-	if (appearancePushTimer !== null) {
-		window.clearTimeout(appearancePushTimer);
-	}
-	appearancePushTimer = window.setTimeout(() => {
-		appearancePushTimer = null;
-		suppressSelfSyncUntil = Date.now() + 2500;
-		runDogsInternalAction(() => {
-			if (ServerPlayerIsInChatRoom()) {
-				ChatRoomCharacterUpdate(Player);
-			} else if (typeof ServerPlayerAppearanceSync === "function") {
-				ServerPlayerAppearanceSync();
-			}
-		});
-	}, delayMs);
-}
-
-function scheduleStorageSync(delayMs = 800): void {
-	if (storageSyncTimer !== null) {
-		window.clearTimeout(storageSyncTimer);
-	}
-	storageSyncTimer = window.setTimeout(() => {
-		storageSyncTimer = null;
-		syncStorage();
-	}, delayMs);
-}
-
-function sanitizeMemberNumbers(values?: unknown[]): number[] {
-	if (!Array.isArray(values)) return [];
-	const unique = new Set<number>();
-	for (const raw of values) {
-		const parsed = typeof raw === "number" ? raw : Number.parseInt(String(raw), 10);
-		if (Number.isInteger(parsed) && parsed >= 0) {
-			unique.add(parsed);
-		}
-	}
-	return [...unique];
-}
-
-export function isHonestLock(groupName: AssetGroupItemName, target: Character = Player): boolean {
-	const entry = target.IsPlayer()
-		? modStorage.deviousPadlock?.itemGroups?.[groupName]
-		: target.DOGS?.deviousPadlock?.itemGroups?.[groupName];
-	return entry?.lockTag === HONEST_LOCK_MARKER;
-}
-
-/**
- * Removes all legacy Devious Padlocks from the player (including locks from older DOGS versions
- * and Experimental 1.0), while preserving normal Bondage Club padlocks and new "Honest Lock" padlocks.
- */
-export function removeLegacyDeviousPadlocks(): number {
-	const itemGroups = modStorage.deviousPadlock?.itemGroups ?? {};
-	const legacyGroups = new Set<AssetGroupItemName>();
-
-	// 1. Collect all stored Devious Padlocks that do not carry the "Honest Lock" marker
-	for (const rawGroup of Object.keys(itemGroups)) {
-		const groupName = rawGroup as AssetGroupItemName;
-		const entry = itemGroups[groupName];
-		if (!entry) continue;
-		if (entry.lockTag !== HONEST_LOCK_MARKER) {
-			legacyGroups.add(groupName);
-		}
-	}
-
-	// 2. Also detect stray/orphaned legacy Devious Padlocks directly on worn items
-	for (const item of Player.Appearance) {
-		const groupName = item.Asset?.Group?.Name as AssetGroupItemName | undefined;
-		if (!groupName) continue;
-		const hasDeviousFlag =
-			item.Property?.IsDeviousLock === true ||
-			(typeof item.Property?.LockMessage === "string" && item.Property.LockMessage.startsWith("\u200b"));
-		if (!hasDeviousFlag) continue;
-		if (!isHonestLock(groupName, Player)) {
-			legacyGroups.add(groupName);
-		}
-	}
-
-	let removedCount = 0;
-
-	for (const groupName of legacyGroups) {
-		const storedEntry = modStorage.deviousPadlock?.itemGroups?.[groupName];
-		const currentItem = InventoryGet(Player, groupName);
-
-		if (modStorage.deviousPadlock?.itemGroups?.[groupName]) {
-			delete modStorage.deviousPadlock.itemGroups[groupName];
-		}
-		unsyncItemGroups([groupName], false);
-		pendingRemoteDeviousPadlocks.delete(groupName);
-
-		let unlockedItem = false;
-		if (currentItem) {
-			const hasDeviousFlag =
-				currentItem.Property?.IsDeviousLock === true ||
-				(typeof currentItem.Property?.LockMessage === "string" && currentItem.Property.LockMessage.startsWith("\u200b"));
-			const matchesStoredItem =
-				storedEntry?.item?.name === currentItem.Asset?.Name &&
-				!!currentItem.Property?.LockedBy &&
-				Object.values(BasePadlock).includes(currentItem.Property.LockedBy as BasePadlock);
-
-			if (hasDeviousFlag || matchesStoredItem) {
-				if (currentItem.Property) {
-					delete currentItem.Property.IsDeviousLock;
-					delete (currentItem.Property as Record<string, unknown>).HonestLock;
+				const wornItem = InventoryGet(Player, groupName);
+				if (wornItem) {
+					const wasDeviousOrOwnerLocked =
+						wornItem.Property?.IsDeviousLock === true ||
+						wornItem.Property?.LockedBy === BasePadlock.OWNER;
+					if (wornItem.Property) {
+						delete wornItem.Property.IsDeviousLock;
+						delete (wornItem.Property as Record<string, unknown>).HonestLock;
+					}
+					if (wasDeviousOrOwnerLocked && wornItem.Property?.LockedBy) {
+						runDogsInternalAction(() => InventoryUnlock(Player, groupName));
+						unlockedAnyItem = true;
+					}
 				}
-				runDogsInternalAction(() => InventoryUnlock(Player, groupName));
-				unlockedItem = true;
 			}
-		}
 
-		if (storedEntry || unlockedItem) {
-			removedCount++;
-		}
-	}
-
-	// 3. Clean up any orphaned sync entries referencing removed or nonexistent slots
-	pruneOrphanedSyncEntries();
-	syncStorage();
-
-	if (removedCount > 0) {
-		CharacterRefresh(Player, false);
-		scheduleAppearancePush(250);
-	}
-
-	return removedCount;
-}
-
-function pruneOrphanedSyncEntries(): boolean {
-	if (!Array.isArray(modStorage.deviousPadlock?.synced)) return false;
-	const itemGroups = modStorage.deviousPadlock.itemGroups ?? {};
-	let changed = false;
-
-	const cleaned = modStorage.deviousPadlock.synced
-		.map((entry) => {
-			const originalGroups = Array.isArray(entry.groupNames) ? entry.groupNames : [];
-			const filtered = originalGroups.filter((groupName) => Boolean(itemGroups[groupName]));
-			if (filtered.length !== originalGroups.length) {
-				changed = true;
+			refreshProtectedItemsCache(Player);
+			if (unlockedAnyItem) {
+				runDogsInternalAction(() => CharacterRefresh(Player, false));
+				scheduleAppearancePush(250);
 			}
-			return {
-				...entry,
-				groupNames: filtered
-			};
-		})
-		.filter((entry) => entry.groupNames.length > 0);
+			scheduleStorageSync(250);
 
-	if (cleaned.length !== modStorage.deviousPadlock.synced.length) {
-		changed = true;
-	}
-
-	modStorage.deviousPadlock.synced = cleaned;
-	return changed;
-}
-
-export function isDeviousLock(item: Item | null | undefined, target?: Character | null): boolean {
-	if (item?.Property?.IsDeviousLock === true) return true;
-	if (!item || !target) return false;
-	const lockedBy = item.Property?.LockedBy;
-	if (!lockedBy || !Object.values(BasePadlock).includes(lockedBy as BasePadlock)) return false;
-	const groupName = item.Asset?.Group?.Name as AssetGroupItemName | undefined;
-	if (!groupName) return false;
-	const settings = getPadlockSettings(target, groupName);
-	return settings !== null && settings.item?.name === item.Asset?.Name;
-}
-
-function syncRemoteDeviousLockFlags(target: Character | null | undefined): void {
-	if (!target || target.IsPlayer() || !target.DOGS?.deviousPadlock) return;
-	const itemGroups = target.DOGS.deviousPadlock.itemGroups ?? {};
-	for (const item of target.Appearance) {
-		const groupName = item.Asset?.Group?.Name as AssetGroupItemName | undefined;
-		if (!groupName) continue;
-		const lockedBy = item.Property?.LockedBy;
-		const isBaseLock = !!lockedBy && Object.values(BasePadlock).includes(lockedBy as BasePadlock);
-		const savedEntry = itemGroups[groupName];
-		if (isBaseLock && savedEntry && savedEntry.item?.name === item.Asset?.Name) {
-			item.Property ??= {};
-			item.Property.IsDeviousLock = true;
-			if (savedEntry.lockTag === HONEST_LOCK_MARKER) {
-				(item.Property as Record<string, unknown>).HonestLock = HONEST_LOCK_MARKER;
+			messagesManager.sendLocal(
+				"DOGS: Owner Devious Padlock(s) were automatically removed because ownership ended."
+			);
+			if (ServerPlayerIsInChatRoom()) {
+				messagesManager.sendAction(
+					`Owner devious padlock(s) on ${getNickname(Player)} were unlocked as ownership ended`
+				);
 			}
 		}
 	}
@@ -2211,6 +1943,44 @@ function checkDeviousPadlocks(
 
 				const savedItem = padlockSettings.item;
 				const owner = padlockSettings.owner;
+
+				// Safety net for Trial -> Full Ownership collar swap: if BC replaced the old collar with
+				// the official SlaveCollar during/after full collaring, release the old ItemNeck lock cleanly.
+				if (
+					groupName === "ItemNeck" &&
+					Player.Ownership?.Stage === 1 &&
+					savedItem.name !== "SlaveCollar" &&
+					currentItem?.Asset?.Name === "SlaveCollar" &&
+					(forceRestore || ownershipCeremonyDepth > 0 || lastKnownOwnershipStage !== 1)
+				) {
+					lastKnownOwnershipStage = 1;
+					releasePreviousCollarForFullOwnership(!forceRestore);
+					continue;
+				}
+
+				// Safety net if ownership ended live in-room: do not fight BC over OwnerPadlocks or SlaveCollar
+				if (
+					Player.IsOwned() === false &&
+					(
+						padlockSettings.baseLock === BasePadlock.OWNER ||
+						(groupName === "ItemNeck" && savedItem.name === "SlaveCollar")
+					)
+				) {
+					delete modStorage.deviousPadlock.itemGroups[groupName];
+					unsyncItemGroups([groupName], false);
+					missingProtectedLockSince.delete(groupName);
+					if (currentItem?.Property?.LockedBy === BasePadlock.OWNER || currentItem?.Property?.IsDeviousLock === true) {
+						if (currentItem.Property) {
+							delete currentItem.Property.IsDeviousLock;
+							delete (currentItem.Property as Record<string, unknown>).HonestLock;
+						}
+						runDogsInternalAction(() => InventoryUnlock(Player, groupName));
+						appearanceChanged = true;
+					}
+					sync = true;
+					continue;
+				}
+
 				let basePadlock = resolveSafeBaseLock(Player, owner, padlockSettings.baseLock);
 				if (padlockSettings.baseLock && basePadlock !== padlockSettings.baseLock) {
 					modStorage.deviousPadlock.itemGroups[groupName]!.baseLock = basePadlock;
@@ -2458,6 +2228,7 @@ function checkDeviousPadlocks(
 }
 
 function checkDeviousPadlocksTimers(): void {
+	syncOwnershipTransitions();
 	if (!modStorage.deviousPadlock.itemGroups || deviousPadlockTriggerCooldown.state) return;
 	let didUnlock = false;
 	for (const _groupName in modStorage.deviousPadlock.itemGroups ?? {}) {
@@ -2657,6 +2428,8 @@ export async function loadDeviousPadlock(): Promise<void> {
 
 	createDeviousPadlock();
 	hasLoadedDeviousPadlock = true;
+	lastKnownOwnershipStage = typeof Player?.Ownership?.Stage === "number" ? Player.Ownership.Stage : null;
+	lastKnownOwnerMemberNumber = typeof Player?.Ownership?.MemberNumber === "number" ? Player.Ownership.MemberNumber : null;
 	let needsSync = pruneOrphanedSyncEntries();
 	if (enforceImmersiveSettings()) {
 		needsSync = true;
@@ -2672,6 +2445,36 @@ export async function loadDeviousPadlock(): Promise<void> {
 		if (
 			baseLock === BasePadlock.LOVERS &&
 			getLoverMemberNumbers(Player).length === 0
+		) {
+			delete modStorage.deviousPadlock.itemGroups![groupName];
+			unsyncItemGroups([groupName], false);
+			needsSync = true;
+			return;
+		}
+		if (
+			baseLock === BasePadlock.OWNER &&
+			Player.IsOwned() === false
+		) {
+			delete modStorage.deviousPadlock.itemGroups![groupName];
+			unsyncItemGroups([groupName], false);
+			needsSync = true;
+			return;
+		}
+		if (
+			groupName === "ItemNeck" &&
+			Player.Ownership?.Stage === 1 &&
+			itemGroup.item.name !== "SlaveCollar" &&
+			InventoryGet(Player, "ItemNeck")?.Asset?.Name === "SlaveCollar"
+		) {
+			delete modStorage.deviousPadlock.itemGroups![groupName];
+			unsyncItemGroups([groupName], false);
+			needsSync = true;
+			return;
+		}
+		if (
+			groupName === "ItemNeck" &&
+			itemGroup.item.name === "SlaveCollar" &&
+			Player.Ownership?.Stage !== 1
 		) {
 			delete modStorage.deviousPadlock.itemGroups![groupName];
 			unsyncItemGroups([groupName], false);
@@ -2992,57 +2795,19 @@ export async function loadDeviousPadlock(): Promise<void> {
 		});
 	});
 
-	safeHookOptional("ChatRoomForceLeave", HookPriority.ADD_BEHAVIOR, (args, next) => {
-		legitLeashLeaveUntil = Date.now() + 8000;
-		remoteSyncDepth++;
-		try {
-			return next(args);
-		} finally {
-			remoteSyncDepth--;
-		}
-	});
-
-	safeHookOptional("ChatRoomSyncMemberLeave", HookPriority.ADD_BEHAVIOR, (args, next) => {
-		const data = args[0] as { SourceMemberNumber?: number } | undefined;
-		const leashHolder = (window as unknown as { ChatRoomLeashPlayer?: number | null }).ChatRoomLeashPlayer;
-		if (
-			typeof data?.SourceMemberNumber === "number" &&
-			typeof leashHolder === "number" &&
-			data.SourceMemberNumber === leashHolder
-		) {
-			legitLeashLeaveUntil = Date.now() + 8000;
-		}
-		remoteSyncDepth++;
-		try {
-			return next(args);
-		} finally {
-			remoteSyncDepth--;
-		}
-	});
-
-	safeHookOptional("ServerAccountBeep", HookPriority.ADD_BEHAVIOR, (args, next) => {
-		const data = args[0] as { BeepType?: string } | undefined;
-		if (data?.BeepType === "Leash") {
-			legitLeashLeaveUntil = Date.now() + 8000;
-			remoteSyncDepth++;
-			try {
-				return next(args);
-			} finally {
-				remoteSyncDepth--;
-			}
-		}
-		return next(args);
-	});
-
-	["ChatRoomJoinLeash", "ChatRoomKicked"].forEach((fnName) => {
+	// Allow official Bondage Club ownership ceremonies (Trial -> Full Slave Collar & ownership breakup)
+	// to run without triggering anti-cheat, then cleanly sync/release affected collar or owner locks.
+	["ServerAccountOwnership", "ChatRoomOwnershipOption", "ChatRoomAcceptCollar", "ChatRoomBreakOwnership"].forEach((fnName) => {
 		safeHookOptional(fnName, HookPriority.ADD_BEHAVIOR, (args, next) => {
-			legitLeashLeaveUntil = Date.now() + 8000;
-			remoteSyncDepth++;
+			ownershipCeremonyDepth++;
+			let ret: unknown;
 			try {
-				return next(args);
+				ret = next(args);
+				syncOwnershipTransitions(true);
 			} finally {
-				remoteSyncDepth--;
+				ownershipCeremonyDepth--;
 			}
+			return ret;
 		});
 	});
 
@@ -3197,186 +2962,34 @@ export async function loadDeviousPadlock(): Promise<void> {
 			return;
 		}
 		const ret = next(args);
-		pruneRoomCaches();
+		if (target && ownershipCeremonyDepth === 0) {
+			onAppearanceChange(Player, target);
+		}
 		return ret;
 	});
 
-	// Block unauthorized wardrobe bypasses (e.g. /wardrobe or mod wardrobe buttons) while bound / unable to change clothes
-	safeHookOptional("CharacterAppearanceLoadCharacter", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
-		const target = args[0] as Character | undefined;
-		if (
-			target &&
-			ServerPlayerIsInChatRoom() &&
-			!remoteControlIsInteracting &&
-			isExternalBypassContext() &&
-			(hasPreventCheatButtonsActive(Player) || hasPreventCheatCommandsActive(Player))
-		) {
-			const canChangeOwn = typeof Player.CanChangeOwnClothes === "function"
-				? Player.CanChangeOwnClothes()
-				: Player.CanInteract();
-			if ((target.IsPlayer() && (!Player.CanInteract() || !canChangeOwn)) || (!target.IsPlayer() && !Player.CanInteract())) {
-				notifyCheatBypassAttempt("wardrobe bypass", target);
-				return;
-			}
-		}
-		return next(args);
-	});
-
-	safeHookOptional("InventoryLock", HookPriority.ADD_BEHAVIOR, (args, next) => {
-		const [C, Item, Lock, MemberNumber] = args as [Character, Item | AssetGroupName, Item | AssetLockType, null | number | string];
-		const lockName = typeof Lock === "string" ? Lock : Lock?.Asset?.Name;
-		if (lockName === deviousPadlock.Name) {
-			args[2] = BasePadlock.EXCLUSIVE;
-			const targetItemBefore = typeof Item === "string" ? InventoryGet(C, Item) : Item;
-			if (targetItemBefore) {
-				targetItemBefore.Property ??= {};
-				targetItemBefore.Property.IsDeviousLock = true;
-				(targetItemBefore.Property as Record<string, unknown>).HonestLock = HONEST_LOCK_MARKER;
-			}
-			const ret = next(args);
-			const targetItemAfter = typeof Item === "string" ? InventoryGet(C, Item) : Item;
-			if (targetItemAfter) {
-				targetItemAfter.Property ??= {};
-				targetItemAfter.Property.IsDeviousLock = true;
-				(targetItemAfter.Property as Record<string, unknown>).HonestLock = HONEST_LOCK_MARKER;
-				const groupName = targetItemAfter.Asset?.Group?.Name as AssetGroupItemName | undefined;
-				if (C && groupName) {
-					if (C.IsPlayer()) {
-						const parsedOwner = Number(MemberNumber ?? Player.MemberNumber);
-						const ownerId = Number.isInteger(parsedOwner) ? parsedOwner : Player.MemberNumber;
-						registerDeviousPadlockInModStorage(groupName, ownerId);
-						syncStorage();
-					} else if (C.DOGS) {
-						messagesManager.sendPacket("putDeviousPadlock", {
-							groupName,
-							targetMemberNumber: C.MemberNumber
-						}, C.MemberNumber);
-					}
-				}
-			}
-			return ret;
-		}
-		return next(args);
-	});
-
-	safeHookOptional("ItemPropertiesCompress", HookPriority.ADD_BEHAVIOR, (args, next) => {
-		const item = args[0] as Item | undefined;
-		const result = next(args);
-
-		if (!result || typeof result !== "object") return result;
-
-		if (
-			item?.Property?.IsDeviousLock === true ||
-			(typeof item?.Property?.LockMessage === "string" && item.Property.LockMessage.startsWith("\u200b"))
-		) {
-			(result as Record<string, unknown>).IsDeviousLock = true;
-		}
-		if ((item?.Property as Record<string, unknown> | undefined)?.HonestLock === HONEST_LOCK_MARKER) {
-			(result as Record<string, unknown>).HonestLock = HONEST_LOCK_MARKER;
-		}
-
-		return result;
-	});
-
-	safeHookOptional("ItemPropertiesDecompress", HookPriority.ADD_BEHAVIOR, (args, next) => {
-		const item = args[0] as Item | undefined;
-		const properties = args[1] as ItemPropertiesMinimized | undefined;
-		const result = next(args);
-
-		if (!item?.Property) return result;
-
-		const lockedBy = item.Property.LockedBy;
-		const isBaseLock =
-			!!lockedBy && Object.values(BasePadlock).includes(lockedBy as BasePadlock);
-
-		if (!isBaseLock) return result;
-
-		const fromPayload = properties != null && (properties as Record<string, unknown>).IsDeviousLock === true;
-		const fromItem = item.Property.IsDeviousLock === true;
-		const fromMarker =
-			typeof item.Property.LockMessage === "string" &&
-			item.Property.LockMessage.startsWith("\u200b");
-
-		if (fromPayload || fromItem || fromMarker) {
-			item.Property.IsDeviousLock = true;
-		}
-
-		const honestFromPayload = properties != null && (properties as Record<string, unknown>).HonestLock === HONEST_LOCK_MARKER;
-		const honestFromItem = (item.Property as Record<string, unknown>).HonestLock === HONEST_LOCK_MARKER;
-		if (honestFromPayload || honestFromItem) {
-			(item.Property as Record<string, unknown>).HonestLock = HONEST_LOCK_MARKER;
-		}
-
-		return result;
-	});
-
-	safeHookOptional("DialogSetStatus", HookPriority.ADD_BEHAVIOR, (args, next) => {
-		const C = CurrentCharacter!;
-		const [status] = args;
-		if (
-			typeof status === "string" &&
-			status.startsWith("This looks like its locked by a") &&
-			isDeviousLock(InventoryGet(C, C.FocusGroup!.Name), C) &&
-			(C.IsPlayer() || C.DOGS)
-		) {
-			if (C.IsPlayer()) {
-				args[0] = "This looks like its locked by a devious padlock, you are totally helpless :3";
-			} else {
-				args[0] = `This looks like its locked by a devious padlock, ${getNickname(C)} is totally helpless :3`;
-			}
-		}
-		return next(args);
-	});
-
-	safeHookOptional("ChatRoomSync", HookPriority.OBSERVE, (args, next) => {
-		legitLeashLeaveUntil = 0;
-		let ret: unknown;
-		remoteSyncDepth++;
-		try {
-			ret = next(args);
-		} finally {
-			remoteSyncDepth--;
-		}
-		if (Array.isArray(ChatRoomCharacter)) {
-			ChatRoomCharacter.forEach((c) => {
-				syncRemoteDeviousLockFlags(c);
-				refreshProtectedItemsCache(c);
-			});
-		}
-		pruneRoomCaches();
-		checkDeviousPadlocks(Player, true);
-		return ret;
-	});
-
-	safeHookOptional("ChatRoomCharacterItemUpdate", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
+	// Selectively restore ONLY protected slots on ChatRoomCharacterUpdate so unprotected slot changes still sync
+	safeHookOptional("ChatRoomCharacterUpdate", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
 		if (remoteControlIsInteracting) return next(args);
 		const target = args[0] as Character | undefined;
-		const groupName = args[1] as AssetGroupItemName | undefined;
 		if (
 			target &&
-			groupName &&
 			isExternalBypassContext() &&
-			isGroupProtectedNow(groupName, target)
+			hasAnyProtectedSlotNow(target)
 		) {
-			const settings = getPadlockSettings(target, groupName);
-			const currentItem = InventoryGet(target, groupName);
-			const lockMissing =
-				!settings ||
-				!currentItem ||
-				currentItem.Asset?.Name !== settings.item.name ||
-				!currentItem.Property?.LockedBy;
-			if (lockMissing) {
-				notifyCheatBypassAttempt("item update bypass", target);
-				if (target.IsPlayer()) {
-					window.setTimeout(() => checkDeviousPadlocks(null, false), 0);
-				} else {
-					restoreProtectedSlotsOnCharacter(target);
+			const { tampered, unrestorable } = restoreProtectedSlotsOnCharacter(target);
+			if (tampered) {
+				notifyCheatBypassAttempt("character update bypass", target);
+				if (unrestorable) {
+					if (target.IsPlayer()) {
+						window.setTimeout(() => checkDeviousPadlocks(null, false), 0);
+					}
+					return;
 				}
-				return;
 			}
 		}
 		const ret = next(args);
-		if (target) {
+		if (target?.IsPlayer() && dogsInternalActionDepth === 0 && ownershipCeremonyDepth === 0) {
 			onAppearanceChange(Player, target);
 		}
 		return ret;
