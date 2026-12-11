@@ -8,7 +8,8 @@ import {
     KeyHolderMinimumRole,
     BasePadlock,
     DeviousPadlockSettings,
-    enforceImmersiveSettings
+    enforceImmersiveSettings,
+    getLocalAfcLoverMemberNumbers
 } from "./deviousPadlock";
 import { logger } from "zois-core/logging";
 
@@ -57,6 +58,7 @@ export interface ModStorage {
     misc: {
         showRoomIndicator?: boolean
     }
+    afcLovers?: number[]
     version: string
 }
 
@@ -151,10 +153,13 @@ function buildPublicSyncStorage(): ModStorage {
         publicItemGroups[groupName] = compactEntry;
     }
 
+    const afcLovers = getLocalAfcLoverMemberNumbers();
+
     return {
         version: MOD_DATA.version || modStorage.version,
         remoteControl: modStorage.remoteControl ?? {},
         misc: {},
+        ...(afcLovers.length > 0 ? { afcLovers } : {}),
         deviousPadlock: {
             state: modStorage.deviousPadlock?.state,
             immersive: modStorage.deviousPadlock?.immersive,
