@@ -1,7 +1,7 @@
 import { MOD_DATA } from "zois-core";
 import { hookFunction, HookPriority } from "zois-core/mod-sdk";
 import { modStorage, syncStorage } from "./storage";
-import { deviousPadlock, getPadlocksAmount, isDeviousLock } from "./deviousPadlock";
+import { getPadlocksAmount, isDeviousLock, runDogsInternalAction } from "./deviousPadlock";
 
 export function loadDialogs() {
     hookFunction("CharacterBuildDialog", HookPriority.OBSERVE, (args, next) => {
@@ -45,12 +45,14 @@ export function loadDialogs() {
     hookFunction("DialogPrerequisite", HookPriority.OBSERVE, (args, next) => {
         if (!args[0]?.Prerequisite?.startsWith(`${MOD_DATA.name}_`)) return next(args);
         switch (args[0].Prerequisite.replace(`${MOD_DATA.name}_`, "")) {
-            case "PlayerHasMoney":
+            case "PlayerHasMoney": {
                 const price = getPadlocksAmount(Player) * 750;
                 return Player.Money >= price;
-            case "PlayerCanBeRescued":
+            }
+            case "PlayerCanBeRescued": {
                 if (!modStorage.deviousPadlock.itemGroups) return false;
                 return Object.values(modStorage.deviousPadlock.itemGroups).length > 0 && Player.GetDifficulty() < 2;
+            }
             default:
                 return next(args);
         }
@@ -59,20 +61,32 @@ export function loadDialogs() {
     hookFunction("CommonDynamicFunctionParams", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
         if (!args[0]?.startsWith(`${MOD_DATA.name}_`)) return next(args);
         if (CurrentCharacter?.ID !== MagicSchoolLaboratoryTeacher?.ID) return next(args);
-        const price = getPadlocksAmount(Player) * 750;
         switch (args[0].replace(`${MOD_DATA.name}_`, "")) {
-            case "StartRescue":
+            case "StartRescue": {
+                // Capture price and locked items BEFORE clearing modStorage so items without IsDeviousLock flag are still unlocked
+                const price = getPadlocksAmount(Player) * 750;
+                const itemsToUnlock = Player.Appearance.filter((item) => isDeviousLock(item, Player));
+
                 delete modStorage.deviousPadlock.itemGroups;
                 delete modStorage.deviousPadlock.synced;
-                for (const item of Player.Appearance) {
-                    if (isDeviousLock(item)) {
+
+                runDogsInternalAction(() => {
+                    for (const item of itemsToUnlock) {
+                        if (item.Property) {
+                            delete item.Property.IsDeviousLock;
+                            delete (item.Property as Record<string, unknown>).HonestLock;
+                        }
                         InventoryUnlock(Player, item);
                     }
-                }
+                    CharacterRefresh(Player, false);
+                });
+
                 DialogChangeMoney(price * -1);
                 ServerPlayerSync();
                 ServerPlayerAppearanceSync();
                 syncStorage();
+                break;
+            }
         }
     });
 
