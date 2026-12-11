@@ -11353,6 +11353,34 @@ One of mods you are using is using an old version of SDK. It will work for now b
     if (typeof numA === "number" && getAfcLoverMemberNumbers(b).includes(numA)) return true;
     return false;
   }
+  function resolvePadlockGroupName(target, item) {
+    const rawGroup = item?.Asset?.Group?.Name;
+    if (!rawGroup) return void 0;
+    if (rawGroup === "ItemMisc" && item?.Asset?.IsLock) {
+      const focusGroup = target?.FocusGroup?.Name;
+      if (focusGroup) {
+        return focusGroup;
+      }
+    }
+    return rawGroup;
+  }
+  function isDeviousPadlockOrLockedItem(item, target) {
+    if (!item || !target) return false;
+    if (isDeviousLock(item, target)) return true;
+    if (item.Asset?.IsLock) {
+      const focusGroup = target.FocusGroup?.Name;
+      if (focusGroup) {
+        const focusItem = InventoryGet(target, focusGroup);
+        if (focusItem && isDeviousLock(focusItem, target)) {
+          return true;
+        }
+        if (getPadlockSettings(target, focusGroup) !== null) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
   function getVanillaLoverMemberNumbers(character) {
     const numbers = /* @__PURE__ */ new Set();
     const charWithHelper = character;
@@ -12431,8 +12459,8 @@ One of mods you are using is using an old version of SDK. It will work for now b
     });
     safeHookOptional("DialogCanUnlock", HookPriority.ADD_BEHAVIOR, (args, next) => {
       const [target, item] = args;
-      const itemGroupName = item?.Asset?.Group?.Name;
-      if (itemGroupName && isDeviousLock(item, target) && (target.IsPlayer() || target.DOGS)) {
+      const itemGroupName = resolvePadlockGroupName(target, item);
+      if (itemGroupName && isDeviousPadlockOrLockedItem(item, target) && (target.IsPlayer() || target.DOGS)) {
         const settings = getPadlockSettings(target, itemGroupName);
         if (!settings) return next(args);
         if (isConfiguringLockedItemState(target, item)) {
@@ -12444,8 +12472,8 @@ One of mods you are using is using an old version of SDK. It will work for now b
     });
     safeHookOptional("DialogCanUnlock", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
       const [target, item] = args;
-      const itemGroupName = item?.Asset?.Group?.Name;
-      if (target && itemGroupName && isDeviousLock(item, target) && (target.IsPlayer() || target.DOGS)) {
+      const itemGroupName = resolvePadlockGroupName(target, item);
+      if (target && itemGroupName && isDeviousPadlockOrLockedItem(item, target) && (target.IsPlayer() || target.DOGS)) {
         const settings = getPadlockSettings(target, itemGroupName);
         if (settings) {
           if (isConfiguringLockedItemState(target, item) && hasKeyToPadlock(itemGroupName, Player, target)) {
@@ -12498,18 +12526,23 @@ One of mods you are using is using an old version of SDK. It will work for now b
     safeHookOptional("InventoryUnlock", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
       const [target, itemOrGroupName] = args;
       const item = typeof itemOrGroupName === "string" ? InventoryGet(target, itemOrGroupName) : itemOrGroupName;
-      const resolvedGroupName = typeof itemOrGroupName === "string" ? itemOrGroupName : item?.Asset?.Group?.Name;
+      const resolvedGroupName = typeof itemOrGroupName === "string" ? itemOrGroupName : resolvePadlockGroupName(target, item);
       if (target && isExternalBypassContext() && isGroupProtectedNow(resolvedGroupName, target)) {
         notifyCheatBypassAttempt("unlock button", target);
         return;
       }
-      if (isDeviousLock(item, target)) {
+      if (isDeviousPadlockOrLockedItem(item, target)) {
+        const groupName = resolvedGroupName;
+        const targetItem = groupName ? InventoryGet(target, groupName) : null;
         if (item?.Property) {
           delete item.Property.IsDeviousLock;
           delete item.Property.HonestLock;
         }
-        if (target?.IsPlayer() && item?.Asset?.Group?.Name) {
-          const groupName = item.Asset.Group.Name;
+        if (targetItem?.Property) {
+          delete targetItem.Property.IsDeviousLock;
+          delete targetItem.Property.HonestLock;
+        }
+        if (target?.IsPlayer() && groupName) {
           if (modStorage.deviousPadlock?.itemGroups?.[groupName] && (canUnlockPadlock(groupName, Player, Player) || safewordActiveDepth > 0)) {
             delete modStorage.deviousPadlock.itemGroups[groupName];
             unsyncItemGroups([groupName], false);
