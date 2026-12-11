@@ -10073,6 +10073,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
   var safewordActiveDepth = 0;
   var remoteSyncDepth = 0;
   var ownershipCeremonyDepth = 0;
+  var extendedItemStateCheckDepth = 0;
   var lastCheatBypassNoticeTime = 0;
   var lastItemTamperNoticeTime = 0;
   var legitLeashLeaveUntil = 0;
@@ -10375,6 +10376,20 @@ One of mods you are using is using an old version of SDK. It will work for now b
       return false;
     }
     return hasKeyToPadlock(groupName, Player, target);
+  }
+  function isConfiguringLockedItemState(target, item) {
+    if (!target || !item || item.Asset?.IsLock) return false;
+    if (extendedItemStateCheckDepth > 0) return true;
+    const itemGroupName = item.Asset?.Group?.Name;
+    if (!itemGroupName) return false;
+    if (DialogFocusItem != null && !DialogFocusItem.Asset?.IsLock && DialogFocusItem.Asset?.Group?.Name === itemGroupName && CurrentCharacter?.MemberNumber === target.MemberNumber) {
+      return true;
+    }
+    const menuMode = window.DialogMenuMode;
+    if ((menuMode === "extended" || menuMode === "tighten" || menuMode === "color") && CurrentCharacter?.MemberNumber === target.MemberNumber && CurrentCharacter?.FocusGroup?.Name === itemGroupName) {
+      return true;
+    }
+    return false;
   }
   function isGroupProtectedFromCheatButtons(groupName, target = Player) {
     if (!groupName || !target) return false;
@@ -12420,6 +12435,9 @@ One of mods you are using is using an old version of SDK. It will work for now b
       if (itemGroupName && isDeviousLock(item, target) && (target.IsPlayer() || target.DOGS)) {
         const settings = getPadlockSettings(target, itemGroupName);
         if (!settings) return next(args);
+        if (isConfiguringLockedItemState(target, item)) {
+          return hasKeyToPadlock(itemGroupName, Player, target);
+        }
         return canUnlockPadlock(itemGroupName, Player, target);
       }
       return next(args);
@@ -12427,10 +12445,41 @@ One of mods you are using is using an old version of SDK. It will work for now b
     safeHookOptional("DialogCanUnlock", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
       const [target, item] = args;
       const itemGroupName = item?.Asset?.Group?.Name;
-      if (target && itemGroupName && isDeviousLock(item, target) && isGroupProtectedNow(itemGroupName, target)) {
-        return false;
+      if (target && itemGroupName && isDeviousLock(item, target) && (target.IsPlayer() || target.DOGS)) {
+        const settings = getPadlockSettings(target, itemGroupName);
+        if (settings) {
+          if (isConfiguringLockedItemState(target, item) && hasKeyToPadlock(itemGroupName, Player, target)) {
+            return true;
+          }
+          if (canUnlockPadlock(itemGroupName, Player, target)) {
+            return true;
+          }
+          if (isGroupProtectedNow(itemGroupName, target)) {
+            return false;
+          }
+        }
       }
       return next(args);
+    });
+    [
+      "ExtendedItemRequirementCheckMessage",
+      "ExtendedItemRequirementCheckMessageMemo",
+      "ExtendedItemValidate",
+      "TypedItemValidate",
+      "ModularItemValidate",
+      "VibratingItemValidate",
+      "VariableHeightValidate",
+      "TextItemValidate",
+      "NoArchValidate"
+    ].forEach((fnName) => {
+      safeHookOptional(fnName, HookPriority.ADD_BEHAVIOR, (args, next) => {
+        extendedItemStateCheckDepth++;
+        try {
+          return next(args);
+        } finally {
+          extendedItemStateCheckDepth--;
+        }
+      });
     });
     safeHookOptional("InventoryOwnerOnlyItem", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
       const item = args[0];
