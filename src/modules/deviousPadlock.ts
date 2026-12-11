@@ -488,21 +488,32 @@ function canBypassBaseLockRestrictionForItem(
 	item: Item | undefined,
 	lockType: "owner" | "lover"
 ): boolean {
-	if (!item || !CurrentCharacter) return false;
-	const target = CurrentCharacter;
-	if (!target.IsPlayer() && !target.DOGS) return false;
-	const groupName = item.Asset?.Group?.Name as AssetGroupItemName | undefined;
+	if (!item) return false;
+	const target = CurrentCharacter ?? Player;
+	if (!target || (!target.IsPlayer() && !target.DOGS)) return false;
+	const groupName = resolvePadlockGroupName(target, item);
 	if (!groupName) return false;
-	if (!isDeviousLock(item, target)) return false;
+	if (!isDeviousPadlockOrLockedItem(item, target)) return false;
 
 	const settings = getPadlockSettings(target, groupName);
 	if (!settings) return false;
 
 	const expectedBaseLock = lockType === "owner" ? BasePadlock.OWNER : BasePadlock.LOVERS;
-	if (item.Property?.LockedBy !== expectedBaseLock && settings.baseLock !== expectedBaseLock) {
+	const wornItem = item.Asset?.IsLock ? InventoryGet(target, groupName) : item;
+	const matchesExpectedBaseLock =
+		wornItem?.Property?.LockedBy === expectedBaseLock ||
+		settings.baseLock === expectedBaseLock ||
+		(item.Asset?.IsLock && item.Asset?.Name === expectedBaseLock);
+	if (!matchesExpectedBaseLock) {
 		return false;
 	}
 
+	// For the padlock item itself (ItemMisc), only bypass BC's Owner/Lover lock restriction
+	// when the actor is actually allowed to unlock the padlock (lock creator, Owner, vanilla/AFC Lover).
+	// For the worn item itself, allow any DOGS keyholder (including Member Numbers) so state editing works.
+	if (item.Asset?.IsLock) {
+		return canUnlockPadlock(groupName, Player, target);
+	}
 	return hasKeyToPadlock(groupName, Player, target);
 }
 
@@ -3283,11 +3294,17 @@ export async function loadDeviousPadlock(): Promise<void> {
 		return next(args);
 	});
 
-	// Strict OVERRIDE_BEHAVIOR hook:
+	// Run strict DOGS padlock permission checks above other mods (e.g. BCX, HeartLock, AFC)
+	// that register OVERRIDE_BEHAVIOR hooks earlier during startup.
+	const TOP_HOOK_PRIORITY = (
+		(HookPriority as unknown as { TOP?: number }).TOP ?? (HookPriority.OVERRIDE_BEHAVIOR + 1)
+	) as HookPriority;
+
+	// Strict TOP-priority hook:
 	// 1) Grants state-editing access inside Extended Item screens for authorized keyholders (incl. Member Numbers on Owner/Lovers locks)
-	// 2) Grants unlock access for authorized unlockers (so other mods cannot wrongly block valid DOGS keyholders)
+	// 2) Grants unlock access for authorized unlockers (incl. lock creator & AFC Extended Lovers on LoversPadlocks)
 	// 3) Strictly blocks unauthorized unlock when preventCheatButtons (or an active cheat command guard) is enabled on this slot
-	safeHookOptional("DialogCanUnlock", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
+	safeHookOptional("DialogCanUnlock", TOP_HOOK_PRIORITY, (args, next) => {
 		const [target, item] = args;
 		const itemGroupName = resolvePadlockGroupName(target, item);
 		if (
@@ -3307,6 +3324,66 @@ export async function loadDeviousPadlock(): Promise<void> {
 				if (isGroupProtectedNow(itemGroupName, target)) {
 					return false;
 				}
+			}
+		}
+		return next(args);
+	});
+
+	// Track Extended Item validation calls so DialogCanUnlock knows BC is checking item state editing, not padlock removal
+	[
+		"ExtendedItemRequirementCheckMessage",
+		"ExtendedItemRequirementCheckMessageMemo",
+		"ExtendedItemValidate",
+		"TypedItemValidate",
+		"ModularItemValidate",
+		"VibratingItemValidate",
+		"VariableHeightValidate",
+		"TextItemValidate",
+		"NoArchValidate"
+	].forEach((fnName) => {
+		safeHookOptional(fnName, HookPriority.ADD_BEHAVIOR, (args, next) => {
+			extendedItemStateCheckDepth++;
+			try {
+				return next(args);
+			} finally {
+				extendedItemStateCheckDepth--;
+			}
+		});
+	});
+
+	// Allow authorized DOGS keyholders (e.g. lock creators, AFC Lovers, and Member Numbers on OwnerPadlock / LoversPadlock)
+	// to interact with / unlock according to DOGS rules, while non-DOGS players remain natively blocked by Bondage Club.
+	safeHookOptional("InventoryOwnerOnlyItem", TOP_HOOK_PRIORITY, (args, next) => {
+		const item = args[0] as Item | undefined;
+		if (canBypassBaseLockRestrictionForItem(item, "owner")) {
+			return false;
+		}
+		return next(args);
+	});
+
+	safeHookOptional("InventoryLoverOnlyItem", TOP_HOOK_PRIORITY, (args, next) => {
+		const item = args[0] as Item | undefined;
+		if (canBypassBaseLockRestrictionForItem(item, "lover")) {
+			return false;
+		}
+		return next(args);
+	});
+
+	// Ensure BC dialog checks recognize lock creators & AFC Extended Lovers while a DOGS LoversPadlock slot is focused
+	safeHookOptional("DialogIsLover", TOP_HOOK_PRIORITY, (args, next) => {
+		const target = (args[0] as Character | undefined) ?? CurrentCharacter;
+		const focusGroup = target?.FocusGroup?.Name as AssetGroupItemName | undefined;
+		if (target && focusGroup && (target.IsPlayer() || target.DOGS)) {
+			const wornItem = InventoryGet(target, focusGroup);
+			const settings = getPadlockSettings(target, focusGroup);
+			if (
+				settings &&
+				wornItem &&
+				isDeviousLock(wornItem, target) &&
+				(wornItem.Property?.LockedBy === BasePadlock.LOVERS || settings.baseLock === BasePadlock.LOVERS) &&
+				canUnlockPadlock(focusGroup, Player, target)
+			) {
+				return true;
 			}
 		}
 		return next(args);
