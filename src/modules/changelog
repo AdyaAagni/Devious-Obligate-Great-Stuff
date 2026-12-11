@@ -1,0 +1,209 @@
+import { MOD_VERSION } from "src/constants";
+
+export interface ChangelogSection {
+    title: string;
+    items: string[];
+}
+
+export const CHANGELOG_ENTRIES: ChangelogSection[] = [
+    {
+        title: "Experimental 1.04-beta",
+        items: [
+            "Fixed a conflict where authorized Remote Control (/connect) updates could be blocked or reverted by the anti-cheat system.",
+            "Fixed Magic School Rescue lock removal when anti-cheat protection is enabled.",
+            "Fixed misaligned click hitboxes in the Padlock Syncing tab so all body zones select accurately.",
+            "Hardened all Bondage Club UI hooks with safe wrappers, added dynamic beta localization loading, and replaced the DOM-patching changelog observer with a standalone modal.",
+            "Improved performance by removing unnecessary background cloning and unused event listeners, and updated outdated UI texts and links."
+        ]
+    },
+    {
+        title: "Experimental 1.03",
+        items: [
+            "Added a 'Players in room' quick-select list inside the Key Holders tab so you can add or remove present players with a single click/tap.",
+            "Enabled Member Numbers on ALL Base Locks (Exclusive, Lovers, and Owner), manageable strictly by the lock owner (or the wearer's Owner on Owner Padlocks) — allowing authorized DOGS members to configure locked items (such as Chastity Belts) while non-DOGS players remain natively blocked.",
+            "Added an optional Immersive Mode checkbox in the Devious Padlock settings menu that locks the Enable switch while wearing an active Devious Padlock.",
+            "Added a 'Locked on: <timestamp>' line to the General tab showing when the padlock was placed."
+        ]
+    },
+    {
+        title: "Experimental 1.02",
+        items: [
+            "Fixed a crash when using Remote Control (/connect) in current Bondage Club versions (R134+) and improved Remote Control menu stability.",
+            "Fixed an issue where outfits with many Devious Padlocks (e.g. BCX item imports) failed to sync properly by drastically reducing room sync payload size.",
+            "Strengthened anti-cheat protection against external mods, covering direct packet bypasses, silent tampering, and unauthorized attempts to free other players.",
+            "Expanded the blocked cheat command list and clarified in the Advanced tab that automatic lock reapplying always stays enabled.",
+            "Added a subtle golden Devious Padlock badge above DOGS users in chat rooms (red for outdated versions, hover or tap on tablets for version tooltip)."
+        ]
+    },
+    {
+        title: "Experimental 1.01",
+        items: [
+            "Fixed cross-player padlock syncing leaks and hardened packet target & permission validation.",
+            "Fixed the Member Numbers editor for Exclusive Padlocks.",
+            "Added an Advanced option to block external cheat mod buttons while keeping official safewords working.",
+            "Added the legacy lock cleanup button in the main menu and a startup warning for duplicate FUSAM installs."
+        ]
+    }
+];
+
+let activeChangelogOverlay: HTMLElement | null = null;
+let activeEscHandler: ((e: KeyboardEvent) => void) | null = null;
+
+function closeDogsChangelogModal(): void {
+    if (activeChangelogOverlay) {
+        activeChangelogOverlay.remove();
+        activeChangelogOverlay = null;
+    }
+    if (activeEscHandler) {
+        window.removeEventListener("keydown", activeEscHandler, true);
+        activeEscHandler = null;
+    }
+}
+
+/**
+ * Opens the standalone DOGS changelog modal without relying on zois-core DOM mutation patching.
+ */
+export function openDogsChangelogModal(): void {
+    if (!document.body) return;
+    closeDogsChangelogModal();
+
+    const fontName = typeof CommonGetFontName === "function" ? CommonGetFontName() : "sans-serif";
+
+    const overlay = document.createElement("div");
+    overlay.style.position = "fixed";
+    overlay.style.inset = "0";
+    overlay.style.background = "rgba(0, 0, 0, 0.72)";
+    overlay.style.display = "flex";
+    overlay.style.alignItems = "center";
+    overlay.style.justifyContent = "center";
+    overlay.style.zIndex = "100000";
+    overlay.style.padding = "20px";
+    overlay.style.fontFamily = fontName;
+
+    const modal = document.createElement("div");
+    modal.style.width = "100%";
+    modal.style.maxWidth = "680px";
+    modal.style.maxHeight = "85vh";
+    modal.style.background = "#ffffff";
+    modal.style.borderRadius = "14px";
+    modal.style.boxShadow = "0 24px 54px rgba(0, 0, 0, 0.45)";
+    modal.style.border = "2px solid #1f2937";
+    modal.style.display = "flex";
+    modal.style.flexDirection = "column";
+    modal.style.overflow = "hidden";
+
+    const header = document.createElement("div");
+    header.style.background = "#18181b";
+    header.style.color = "#ffffff";
+    header.style.padding = "16px 22px";
+    header.style.display = "flex";
+    header.style.alignItems = "center";
+    header.style.justifyContent = "space-between";
+    header.style.gap = "12px";
+
+    const title = document.createElement("div");
+    title.textContent = `DOGS Changelog — ${MOD_VERSION}`;
+    title.style.fontSize = "19px";
+    title.style.fontWeight = "bold";
+
+    const closeIconBtn = document.createElement("button");
+    closeIconBtn.type = "button";
+    closeIconBtn.textContent = "×";
+    closeIconBtn.setAttribute("aria-label", "Close changelog");
+    closeIconBtn.style.border = "none";
+    closeIconBtn.style.background = "transparent";
+    closeIconBtn.style.color = "#e5e7eb";
+    closeIconBtn.style.fontSize = "26px";
+    closeIconBtn.style.lineHeight = "1";
+    closeIconBtn.style.cursor = "pointer";
+    closeIconBtn.style.padding = "0 4px";
+    closeIconBtn.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        closeDogsChangelogModal();
+    });
+
+    header.appendChild(title);
+    header.appendChild(closeIconBtn);
+    modal.appendChild(header);
+
+    const body = document.createElement("div");
+    body.style.padding = "20px 24px";
+    body.style.fontSize = "15.5px";
+    body.style.lineHeight = "1.55";
+    body.style.color = "#1f2937";
+    body.style.overflowY = "auto";
+    body.style.flex = "1 1 auto";
+
+    for (const section of CHANGELOG_ENTRIES) {
+        const heading = document.createElement("h3");
+        heading.textContent = section.title;
+        heading.style.margin = "0 0 10px 0";
+        heading.style.fontSize = "18px";
+        heading.style.color = "#111827";
+        body.appendChild(heading);
+
+        const list = document.createElement("ul");
+        list.style.margin = "0 0 18px 0";
+        list.style.paddingLeft = "20px";
+        list.style.display = "flex";
+        list.style.flexDirection = "column";
+        list.style.gap = "8px";
+
+        for (const itemText of section.items) {
+            const li = document.createElement("li");
+            li.textContent = itemText;
+            list.appendChild(li);
+        }
+        body.appendChild(list);
+    }
+
+    modal.appendChild(body);
+
+    const footer = document.createElement("div");
+    footer.style.display = "flex";
+    footer.style.justifyContent = "flex-end";
+    footer.style.padding = "12px 22px 16px";
+    footer.style.background = "#f9fafb";
+    footer.style.borderTop = "1px solid #e5e7eb";
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.textContent = "Close";
+    closeBtn.style.padding = "9px 20px";
+    closeBtn.style.borderRadius = "8px";
+    closeBtn.style.border = "none";
+    closeBtn.style.background = "#18181b";
+    closeBtn.style.color = "#ffffff";
+    closeBtn.style.fontSize = "14.5px";
+    closeBtn.style.fontWeight = "bold";
+    closeBtn.style.cursor = "pointer";
+    closeBtn.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        closeDogsChangelogModal();
+    });
+
+    footer.appendChild(closeBtn);
+    modal.appendChild(footer);
+    overlay.appendChild(modal);
+
+    overlay.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (e.target === overlay) {
+            closeDogsChangelogModal();
+        }
+    });
+
+    activeEscHandler = (e: KeyboardEvent) => {
+        if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            closeDogsChangelogModal();
+        }
+    };
+    window.addEventListener("keydown", activeEscHandler, true);
+
+    document.body.appendChild(overlay);
+    activeChangelogOverlay = overlay;
+}
