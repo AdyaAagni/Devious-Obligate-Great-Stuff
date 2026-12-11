@@ -9,19 +9,9 @@ export const CHANGELOG_ENTRIES: ChangelogSection[] = [
     {
         title: "Experimental 1.04-beta",
         items: [
-            "Added AFC Extended Lovers support: lovers registered via AFC (Abundantia Florum) are now synced across DOGS users and recognized as full lovers for Lovers Padlocks, Lover minimum roles, and Remote Control (/connect).",
-            "Fixed the Trial -> Full Ownership (Slave Collar) ceremony conflict: DOGS now cleanly removes any previous Devious Padlock on ItemNeck when Bondage Club equips the official Slave Collar, allows official ownership ceremonies through anti-cheat without false alerts, and automatically cleans up Owner Padlocks live if ownership ends.",
-            "Expanded Immersive Mode: when enabled, it forces Devious Padlocks ON, locks the preset Minimum Role, enables Remote Control at the same role level with Notify Others ON, and locks the golden DOGS room icon ON (while unlocked, Immersive Mode can still be toggled off; while wearing a Devious Padlock, Immersive Mode itself is locked too).",
-            "Fixed the Back button in the Devious Padlock settings menu becoming unresponsive after toggling Immersive Mode or Enable Devious Padlocks.",
-            "Fixed Remote Control (/connect) leaking item change actions into the controller's own chatroom — changes are now summarized cleanly in the target player's room instead.",
-            "Fixed a false cheat-attempt alert when another player pulls you out of a chatroom on a leash.",
-            "Added cheeky chat notices when an unauthorized player (e.g. without DOGS) tampers with a locked item and the Devious Padlock snaps it back.",
-            "Aligned Lovers Padlock Member Numbers with Owner Padlock behavior: listed members can configure locked items (such as Chastity Belts), but cannot remove the padlock.",
-            "Fixed a conflict where authorized Remote Control (/connect) updates could be blocked or reverted by the anti-cheat system.",
-            "Fixed Magic School Rescue lock removal when anti-cheat protection is enabled.",
-            "Fixed misaligned click hitboxes in the Padlock Syncing tab so all body zones select accurately.",
-            "Hardened all Bondage Club UI hooks with safe wrappers, added dynamic beta localization loading, and replaced the DOM-patching changelog observer with a standalone modal.",
-            "Improved performance by removing unnecessary background cloning and unused event listeners, and updated outdated UI texts and links."
+            "Expanded Immersive Mode: locks Devious Padlocks, preset Minimum Role, Remote Control (same role + Notify Others), and the golden room icon.",
+            "Lovers Padlock Member Numbers now allow configuring locked items without removing the lock (matching Owner Padlocks), plus cheeky chat notices on unauthorized tampering.",
+            "Bugfixes & stability: Full Ownership (Slave Collar) ceremony, Remote Control chat summaries & anti-cheat, leash false-alerts, Immersive Back button, Magic School Rescue, Syncing hitboxes, and general update/performance hardening."
         ]
     },
     {
