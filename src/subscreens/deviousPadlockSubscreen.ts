@@ -3,7 +3,7 @@ import { modStorage, syncStorage } from "modules/storage";
 import { isImmersiveLockActive, PutPadlockMinimumRole } from "src/modules/deviousPadlock";
 import { getText } from "zois-core/localization";
 import deviousPadlockImage from "images/devious-padlock.png";
-
+import { MainSubscreen } from "./mainSubscreen";
 const putMinimumRolesOrder: PutPadlockMinimumRole[] = [
     PutPadlockMinimumRole.PUBLIC,
     PutPadlockMinimumRole.FRIEND,
@@ -34,8 +34,22 @@ export class DeviousPadlockSubscreen extends BaseSubscreen {
     }
 
     public onLoad(): void {
+        let enableCheckboxEl: HTMLElement | null = null;
+        let immersiveCheckboxEl: HTMLElement | null = null;
+
+        const updateLockStates = () => {
+            const locked = isImmersiveLockActive();
+            for (const el of [enableCheckboxEl, immersiveCheckboxEl]) {
+                if (!el) continue;
+                el.classList.toggle("zcDisabled", locked);
+                el.style.pointerEvents = locked ? "none" : "";
+                const input = el.matches("input") ? (el as HTMLInputElement) : el.querySelector("input");
+                if (input) input.disabled = locked;
+            }
+        };
+
         // Main Enable Devious Padlocks toggle (locked ON when Immersive Mode is active while wearing a lock)
-        this.createCheckbox({
+        enableCheckboxEl = this.createCheckbox({
             text: "Enable Devious Padlocks",
             x: 150,
             y: 220,
@@ -46,12 +60,12 @@ export class DeviousPadlockSubscreen extends BaseSubscreen {
                 if (isImmersiveLockActive()) return;
                 modStorage.deviousPadlock.state = !modStorage.deviousPadlock.state;
                 syncStorage();
-                this.setSubscreen(new DeviousPadlockSubscreen());
+                updateLockStates();
             }
         });
 
         // Optional user-controlled Immersive Mode toggle
-        this.createCheckbox({
+        immersiveCheckboxEl = this.createCheckbox({
             text: "Immersive mode (prevent disabling while locked)",
             x: 150,
             y: 320,
@@ -62,9 +76,11 @@ export class DeviousPadlockSubscreen extends BaseSubscreen {
                 if (isImmersiveLockActive()) return;
                 modStorage.deviousPadlock.immersive = !modStorage.deviousPadlock.immersive;
                 syncStorage();
-                this.setSubscreen(new DeviousPadlockSubscreen());
+                updateLockStates();
             }
         });
+
+        updateLockStates();
 
         // Minimum role required for other players to put a Devious Padlock on you
         this.createText({
@@ -91,7 +107,9 @@ export class DeviousPadlockSubscreen extends BaseSubscreen {
         });
     }
 
-    public onExit(): void {
+    public exit(): void {
+        super.exit?.();
         syncStorage();
+        this.setSubscreen(new MainSubscreen());
     }
 }
