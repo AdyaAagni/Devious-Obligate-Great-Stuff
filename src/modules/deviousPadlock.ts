@@ -122,6 +122,7 @@ let lastItemTamperNoticeTime = 0;
 let legitLeashLeaveUntil = 0;
 let lastKnownOwnershipStage: number | null = null;
 let lastKnownOwnerMemberNumber: number | null = null;
+let lastSyncedAfcLoversSignature: string | null = null;
 let hasInstalledCheatCommandKeyGuard = false;
 let activeCheatCommandUntil = 0;
 let activeCheatCommandTargetNumber: number | null = null;
@@ -1668,12 +1669,107 @@ function isInFamilyOfCharacter(a: Character, b: Character) {
 	return a.IsInFamilyOfMemberNumber(b.MemberNumber ?? -1);
 }
 
-function isLoverPair(a: Character, b: Character): boolean {
-	return a.IsLoverOfCharacter(b) || b.IsLoverOfCharacter(a);
+/**
+ * Parses AFC (Abundantia Florum) extended lover entries from ExtensionSettings.AFC_Data.
+ */
+function extractAfcLoverNumbersFromData(rawAfcData: unknown): number[] {
+	if (!rawAfcData) return [];
+	let parsed: unknown = rawAfcData;
+	if (typeof parsed === "string") {
+		try {
+			parsed = JSON.parse(parsed);
+		} catch {
+			try {
+				if (typeof LZString?.decompressFromBase64 === "function") {
+					const decompressed = LZString.decompressFromBase64(parsed);
+					if (decompressed) parsed = JSON.parse(decompressed);
+				}
+			} catch {
+				return [];
+			}
+		}
+	}
+	if (!parsed || typeof parsed !== "object") return [];
+	const lovers = (parsed as { lovers?: unknown }).lovers;
+	if (!Array.isArray(lovers)) return [];
+
+	const numbers = new Set<number>();
+	for (const entry of lovers) {
+		if (typeof entry === "number" && Number.isInteger(entry) && entry >= 0) {
+			numbers.add(entry);
+		} else if (entry && typeof entry === "object") {
+			const rec = entry as { memberNumber?: unknown; MemberNumber?: unknown };
+			const rawNum = rec.memberNumber ?? rec.MemberNumber;
+			const parsedNum = typeof rawNum === "number" ? rawNum : Number(rawNum);
+			if (Number.isInteger(parsedNum) && parsedNum >= 0) {
+				numbers.add(parsedNum);
+			}
+		}
+	}
+	return [...numbers];
 }
 
-// Collects all valid lover member numbers from both GetLoversNumbers() and Lovership
-function getLoverMemberNumbers(character: Character): number[] {
+/**
+ * Returns all AFC Extended Lover member numbers currently stored on the local Player.
+ */
+export function getLocalAfcLoverMemberNumbers(): number[] {
+	try {
+		const extSettings = Player?.ExtensionSettings as Record<string, unknown> | undefined;
+		return extractAfcLoverNumbersFromData(extSettings?.AFC_Data);
+	} catch {
+		return [];
+	}
+}
+
+/**
+ * Returns all known AFC Extended Lover member numbers for a character (live on Player,
+ * or from DOGS room sync / ExtensionSettings on other characters).
+ */
+function getAfcLoverMemberNumbers(character: Character | null | undefined): number[] {
+	if (!character) return [];
+	if (character.IsPlayer()) {
+		return getLocalAfcLoverMemberNumbers();
+	}
+	const numbers = new Set<number>();
+	const syncedAfc = character.DOGS?.afcLovers;
+	if (Array.isArray(syncedAfc)) {
+		for (const num of syncedAfc) {
+			if (typeof num === "number" && Number.isInteger(num) && num >= 0) {
+				numbers.add(num);
+			}
+		}
+	}
+	const extSettings = (character as Character & { ExtensionSettings?: Record<string, unknown> }).ExtensionSettings;
+	if (extSettings?.AFC_Data) {
+		for (const num of extractAfcLoverNumbersFromData(extSettings.AFC_Data)) {
+			numbers.add(num);
+		}
+	}
+	return [...numbers];
+}
+
+/**
+ * Returns true if the given member number is either a vanilla BC lover or an AFC Extended Lover of Player.
+ */
+export function isLoverOfLocalPlayerByMemberNumber(memberNumber: number): boolean {
+	if (!Number.isInteger(memberNumber)) return false;
+	return (
+		Player.IsLoverOfMemberNumber(memberNumber) ||
+		getLocalAfcLoverMemberNumbers().includes(memberNumber)
+	);
+}
+
+function isLoverPair(a: Character, b: Character): boolean {
+	if (a.IsLoverOfCharacter(b) || b.IsLoverOfCharacter(a)) return true;
+	const numA = a.MemberNumber;
+	const numB = b.MemberNumber;
+	if (typeof numB === "number" && getAfcLoverMemberNumbers(a).includes(numB)) return true;
+	if (typeof numA === "number" && getAfcLoverMemberNumbers(b).includes(numA)) return true;
+	return false;
+}
+
+// Collects vanilla Bondage Club lover member numbers from GetLoversNumbers() and Lovership
+function getVanillaLoverMemberNumbers(character: Character): number[] {
 	const numbers = new Set<number>();
 	const charWithHelper = character as Character & { GetLoversNumbers?: () => number[] };
 	if (typeof charWithHelper.GetLoversNumbers === "function") {
@@ -1697,6 +1793,15 @@ function getLoverMemberNumbers(character: Character): number[] {
 	return [...numbers];
 }
 
+// Collects all valid lover member numbers (vanilla BC lovers + AFC Extended Lovers)
+function getLoverMemberNumbers(character: Character): number[] {
+	const numbers = new Set<number>(getVanillaLoverMemberNumbers(character));
+	for (const afcNum of getAfcLoverMemberNumbers(character)) {
+		numbers.add(afcNum);
+	}
+	return [...numbers];
+}
+
 function isValidBaseLockForOwner(wearer: Character, ownerId: number, baseLock: BasePadlock): boolean {
 	if (baseLock === BasePadlock.EXCLUSIVE) return true;
 	if (baseLock === BasePadlock.LOVERS) {
@@ -1710,12 +1815,20 @@ function isValidBaseLockForOwner(wearer: Character, ownerId: number, baseLock: B
 
 function getEffectiveLockMemberNumber(wearer: Character, ownerId: number, baseLock: BasePadlock): number {
 	if (baseLock === BasePadlock.LOVERS) {
-		const loverNumbers = getLoverMemberNumbers(wearer);
-		if (loverNumbers.includes(ownerId)) {
+		// Prefer a vanilla BC lover for LockMemberNumber so BC's ValidationSanitizeLock never strips LoversPadlock
+		const vanillaLovers = getVanillaLoverMemberNumbers(wearer);
+		if (vanillaLovers.includes(ownerId)) {
 			return ownerId;
 		}
-		if (loverNumbers.length > 0) {
-			return loverNumbers[0];
+		if (vanillaLovers.length > 0) {
+			return vanillaLovers[0];
+		}
+		const allLovers = getLoverMemberNumbers(wearer);
+		if (allLovers.includes(ownerId)) {
+			return ownerId;
+		}
+		if (allLovers.length > 0) {
+			return allLovers[0];
 		}
 	}
 	if (baseLock === BasePadlock.OWNER) {
@@ -1946,7 +2059,7 @@ export function hasKeyToPadlockByMemberNumber(
 	if (minimumRole === KeyHolderMinimumRole.EVERYONE_EXCEPT_WEARER) return actorMemberNumber !== Player.MemberNumber;
 
 	const isOwner = Player.IsOwnedByMemberNumber(actorMemberNumber);
-	const isLover = Player.IsLoverOfMemberNumber(actorMemberNumber);
+	const isLover = isLoverOfLocalPlayerByMemberNumber(actorMemberNumber);
 	const isFamily = Player.IsInFamilyOfMemberNumber(actorMemberNumber);
 	const isWhitelisted = Player.WhiteList.includes(actorMemberNumber);
 	const isOnFriendList = Player.FriendList.includes(actorMemberNumber);
@@ -1987,7 +2100,7 @@ export function canUnlockPadlockByMemberNumber(
 	if (minimumRole === KeyHolderMinimumRole.EVERYONE_EXCEPT_WEARER) return actorMemberNumber !== Player.MemberNumber;
 
 	const isOwner = Player.IsOwnedByMemberNumber(actorMemberNumber);
-	const isLover = Player.IsLoverOfMemberNumber(actorMemberNumber);
+	const isLover = isLoverOfLocalPlayerByMemberNumber(actorMemberNumber);
 	const isFamily = Player.IsInFamilyOfMemberNumber(actorMemberNumber);
 	const isWhitelisted = Player.WhiteList.includes(actorMemberNumber);
 	const isOnFriendList = Player.FriendList.includes(actorMemberNumber);
@@ -2016,7 +2129,7 @@ function canPutDeviousPadlockByMemberNumber(
 	if (minimumRole === PutPadlockMinimumRole.PUBLIC) return true;
 
 	const isOwner = Player.IsOwnedByMemberNumber(actorMemberNumber);
-	const isLover = Player.IsLoverOfMemberNumber(actorMemberNumber);
+	const isLover = isLoverOfLocalPlayerByMemberNumber(actorMemberNumber);
 	const isFamily = Player.IsInFamilyOfMemberNumber(actorMemberNumber);
 	const isWhitelisted = Player.WhiteList.includes(actorMemberNumber);
 	const isOnFriendList = Player.FriendList.includes(actorMemberNumber);
@@ -2601,6 +2714,14 @@ function checkDeviousPadlocks(
 
 function checkDeviousPadlocksTimers(): void {
 	syncOwnershipTransitions();
+
+	// Re-sync room data automatically if AFC Extended Lovers change mid-session
+	const currentAfcSig = getLocalAfcLoverMemberNumbers().slice().sort((a, b) => a - b).join(",");
+	if (lastSyncedAfcLoversSignature !== null && currentAfcSig !== lastSyncedAfcLoversSignature) {
+		lastSyncedAfcLoversSignature = currentAfcSig;
+		scheduleStorageSync(300);
+	}
+
 	if (!modStorage.deviousPadlock.itemGroups || deviousPadlockTriggerCooldown.state) return;
 	let didUnlock = false;
 	for (const _groupName in modStorage.deviousPadlock.itemGroups ?? {}) {
@@ -2802,6 +2923,7 @@ export async function loadDeviousPadlock(): Promise<void> {
 	hasLoadedDeviousPadlock = true;
 	lastKnownOwnershipStage = typeof Player?.Ownership?.Stage === "number" ? Player.Ownership.Stage : null;
 	lastKnownOwnerMemberNumber = typeof Player?.Ownership?.MemberNumber === "number" ? Player.Ownership.MemberNumber : null;
+	lastSyncedAfcLoversSignature = getLocalAfcLoverMemberNumbers().slice().sort((a, b) => a - b).join(",");
 	let needsSync = pruneOrphanedSyncEntries();
 	if (enforceImmersiveSettings()) {
 		needsSync = true;
