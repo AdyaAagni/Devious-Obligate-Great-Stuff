@@ -129,17 +129,6 @@ export function hasPermissionForRemoteControl(targetId: number): boolean {
 		Player.IsOwnedByMemberNumber(targetId)
 	);
 }
-	if (modStorage.remoteControl.connectMinimumRole === RemoteConnectMinimumRole.LOVER) {
-		return (
-			Player.IsLoverOfMemberNumber(targetId) ||
-			Player.IsOwnedByMemberNumber(targetId)
-		);
-	}
-	if (modStorage.remoteControl.connectMinimumRole === RemoteConnectMinimumRole.OWNER) {
-		return Player.IsOwnedByMemberNumber(targetId);
-	}
-	return Player.FriendList.includes(targetId);
-}
 
 /**
  * Resolves a guaranteed non-empty online ID string for CharacterLoadOnline,
