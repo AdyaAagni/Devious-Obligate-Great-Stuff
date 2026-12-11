@@ -1,6 +1,7 @@
 import { MOD_DATA } from "zois-core";
 import { messagesManager } from "zois-core/messaging";
-import { hookFunction, HookPriority } from "zois-core/mod-sdk";
+import { HookPriority } from "zois-core/mod-sdk";
+import { safeHookOptional } from "./safeHook";
 import { RemoteConnectMinimumRole } from "./remoteControl";
 import { PutPadlockMinimumRole, KeyHolderMinimumRole, BasePadlock, DeviousPadlockSettings } from "./deviousPadlock";
 import { logger } from "zois-core/logging";
@@ -216,7 +217,7 @@ export function initStorage(): void {
         applyReceivedLockFlags(sender, data.storage);
     });
 
-    hookFunction("ChatRoomSync", HookPriority.OBSERVE, (args, next) => {
+    safeHookOptional("ChatRoomSync", HookPriority.OBSERVE, (args, next) => {
         const ret = next(args);
         messagesManager.sendPacket("syncStorage", {
             storage: buildPublicSyncStorage(),
