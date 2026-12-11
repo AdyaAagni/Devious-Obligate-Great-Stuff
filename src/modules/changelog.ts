@@ -9,6 +9,10 @@ export const CHANGELOG_ENTRIES: ChangelogSection[] = [
     {
         title: "Experimental 1.04-beta",
         items: [
+            "Fixed Remote Control (/connect) leaking item change actions into the controller's own chatroom — changes are now summarized cleanly in the target player's room instead.",
+            "Fixed a false cheat-attempt alert when another player pulls you out of a chatroom on a leash.",
+            "Added cheeky chat notices when an unauthorized player (e.g. without DOGS) tampers with a locked item and the Devious Padlock snaps it back.",
+            "Aligned Lovers Padlock Member Numbers with Owner Padlock behavior: listed members can configure locked items (such as Chastity Belts), but cannot remove the padlock.",
             "Fixed a conflict where authorized Remote Control (/connect) updates could be blocked or reverted by the anti-cheat system.",
             "Fixed Magic School Rescue lock removal when anti-cheat protection is enabled.",
             "Fixed misaligned click hitboxes in the Padlock Syncing tab so all body zones select accurately.",
