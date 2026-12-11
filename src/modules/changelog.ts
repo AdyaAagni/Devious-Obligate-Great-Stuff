@@ -9,6 +9,7 @@ export const CHANGELOG_ENTRIES: ChangelogSection[] = [
     {
         title: "Experimental 1.04-beta",
         items: [
+            "Expanded Immersive Mode: when enabled, it forces Devious Padlocks ON, locks the preset Minimum Role, enables Remote Control at the same role level with Notify Others ON, and locks the golden DOGS room icon ON (while unlocked, Immersive Mode can still be toggled off; while wearing a Devious Padlock, Immersive Mode itself is locked too).",
             "Fixed the Back button in the Devious Padlock settings menu becoming unresponsive after toggling Immersive Mode or Enable Devious Padlocks.",
             "Fixed Remote Control (/connect) leaking item change actions into the controller's own chatroom — changes are now summarized cleanly in the target player's room instead.",
             "Fixed a false cheat-attempt alert when another player pulls you out of a chatroom on a leash.",
