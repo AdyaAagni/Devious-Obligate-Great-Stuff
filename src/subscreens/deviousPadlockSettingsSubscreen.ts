@@ -5,13 +5,13 @@ import {
     basePadlockMinimumRole,
     canManageMemberNumbers,
     canSetKeyHolderMinimumRole,
+    canUnlockPadlock,
     canUseBasePadlock,
     changePadlockSettings,
     DeviousPadlockSettings,
     DeviousPadlockUpdateData,
     getPadlockSettings,
     hashCombination,
-    hasKeyToPadlock,
     isDeviousLock,
     isItemGroupSyncedWithConfig,
     KeyHolderMinimumRole,
@@ -106,7 +106,7 @@ export class DeviousPadlockSettingsSubscreen extends BaseSubscreen {
     private syncingClickListener: ((e: MouseEvent) => void) | null = null;
     private memberNumberInputElement: HTMLInputElement | null = null;
 
-    private canEdit = () => this.itemGroupName === undefined || hasKeyToPadlock(this.itemGroupName, Player, this.target) || this.combinationToUnlock.isCorrect;
+    private canEdit = () => this.itemGroupName === undefined || canUnlockPadlock(this.itemGroupName, Player, this.target) || this.combinationToUnlock.isCorrect;
 
     // Member Numbers can be edited on ALL Base Locks, but only by the lock owner (or wearer's Owner on OwnerPadlock).
     private canEditMemberNumbers = () =>
@@ -181,7 +181,7 @@ export class DeviousPadlockSettingsSubscreen extends BaseSubscreen {
             if (!groupItem) continue;
             if (!group.IsItem()) continue;
             if (!isDeviousLock(groupItem, this.target)) continue;
-            if (!hasKeyToPadlock(group.Name, Player, this.target)) continue;
+            if (!canUnlockPadlock(group.Name, Player, this.target)) continue;
             if (
                 this.syncingSelectedProfile?.padlockSettings?.baseLock !== undefined &&
                 !canUseBasePadlock(Player, this.target, this.padlockSettings.owner, this.syncingSelectedProfile.padlockSettings.baseLock)
@@ -1117,8 +1117,8 @@ export class DeviousPadlockSettingsSubscreen extends BaseSubscreen {
                             x: 1000,
                             y: 450,
                             width: 900,
-                            height: 215,
-                            text: "Add specific member numbers (or tap players currently in the room) who receive keyholder access to configure this item (and unlock Exclusive Padlocks) — supported on all Base Locks (including Owner & Lovers locks for DOGS users). Only the lock owner can edit this list.",
+                            height: 225,
+                            text: "Add specific member numbers (or tap players currently in the room) who receive access to configure this item — supported on all Base Locks for DOGS users. On Exclusive Padlocks they can also unlock the padlock; on Owner & Lovers Padlocks they can configure locked items (like Chastity Belts) without being able to remove the padlock. Only the lock owner can edit this list.",
                             withBackground: true,
                             padding: 2
                         });
@@ -1214,7 +1214,7 @@ export class DeviousPadlockSettingsSubscreen extends BaseSubscreen {
                             let borderColor: string;
                             let fillColor: string;
                             if (
-                                hasKeyToPadlock(group.Name, Player, this.target) &&
+                                canUnlockPadlock(group.Name, Player, this.target) &&
                                 (
                                     this.syncingSelectedProfile.padlockSettings.baseLock === undefined ||
                                     canUseBasePadlock(Player, this.target, this.padlockSettings.owner, this.syncingSelectedProfile.padlockSettings.baseLock)
