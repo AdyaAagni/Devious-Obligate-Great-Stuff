@@ -11425,8 +11425,14 @@ One of mods you are using is using an old version of SDK. It will work for now b
     }
     return false;
   }
-  function getEffectiveLockMemberNumber(wearer, ownerId, baseLock) {
-    if (baseLock === "LoversPadlock" /* LOVERS */) {
+  function getEffectiveBcBaseLock(wearer, logicalBaseLock) {
+    if (logicalBaseLock === "LoversPadlock" /* LOVERS */ && getVanillaLoverMemberNumbers(wearer).length === 0) {
+      return "ExclusivePadlock" /* EXCLUSIVE */;
+    }
+    return logicalBaseLock;
+  }
+  function getEffectiveLockMemberNumber(wearer, ownerId, logicalBaseLock, bcBaseLock = getEffectiveBcBaseLock(wearer, logicalBaseLock)) {
+    if (bcBaseLock === "LoversPadlock" /* LOVERS */) {
       const vanillaLovers = getVanillaLoverMemberNumbers(wearer);
       if (vanillaLovers.includes(ownerId)) {
         return ownerId;
@@ -11434,15 +11440,17 @@ One of mods you are using is using an old version of SDK. It will work for now b
       if (vanillaLovers.length > 0) {
         return vanillaLovers[0];
       }
-      const allLovers = getLoverMemberNumbers(wearer);
-      if (allLovers.includes(ownerId)) {
-        return ownerId;
-      }
-      if (allLovers.length > 0) {
-        return allLovers[0];
-      }
     }
-    if (baseLock === "OwnerPadlock" /* OWNER */) {
+    if (logicalBaseLock === "LoversPadlock" /* LOVERS */ && bcBaseLock === "ExclusivePadlock" /* EXCLUSIVE */) {
+      if (ownerId === wearer.MemberNumber) {
+        const afcLovers = getAfcLoverMemberNumbers(wearer);
+        if (afcLovers.length > 0) {
+          return afcLovers[0];
+        }
+      }
+      return ownerId;
+    }
+    if (bcBaseLock === "OwnerPadlock" /* OWNER */) {
       if (typeof wearer.Ownership?.MemberNumber === "number") {
         return wearer.Ownership.MemberNumber;
       }
@@ -11458,14 +11466,15 @@ One of mods you are using is using an old version of SDK. It will work for now b
   }
   function ensureValidatedDeviousLock(item, groupName, owner, requestedBaseLock) {
     const preserveHonestMarker = modStorage.deviousPadlock.itemGroups?.[groupName]?.lockTag === HONEST_LOCK_MARKER;
-    let safeBaseLock = resolveSafeBaseLock(Player, owner, requestedBaseLock);
-    const effectiveLockMemberNumber = getEffectiveLockMemberNumber(Player, owner, safeBaseLock);
+    let logicalBaseLock = resolveSafeBaseLock(Player, owner, requestedBaseLock);
+    let effectiveBcBaseLock = getEffectiveBcBaseLock(Player, logicalBaseLock);
+    const effectiveLockMemberNumber = getEffectiveLockMemberNumber(Player, owner, logicalBaseLock, effectiveBcBaseLock);
     item.Property ??= {};
     item.Property.IsDeviousLock = true;
     if (preserveHonestMarker) {
       item.Property.HonestLock = HONEST_LOCK_MARKER;
     }
-    item.Property.LockedBy = safeBaseLock;
+    item.Property.LockedBy = effectiveBcBaseLock;
     item.Property.LockMemberNumber = effectiveLockMemberNumber;
     item.Property.Effect ??= [];
     if (!item.Property.Effect.includes("Lock")) {
@@ -11473,19 +11482,22 @@ One of mods you are using is using an old version of SDK. It will work for now b
     }
     item.Property.Effect = [...new Set(item.Property.Effect)];
     ValidationSanitizeLock(Player, item);
-    if (item.Property.LockedBy !== safeBaseLock) {
-      logger.warn(`BaseLock ${safeBaseLock} was rejected by ValidationSanitizeLock on ${groupName}, falling back to ExclusivePadlock`);
-      safeBaseLock = "ExclusivePadlock" /* EXCLUSIVE */;
-      if (modStorage.deviousPadlock.itemGroups?.[groupName]) {
-        modStorage.deviousPadlock.itemGroups[groupName].baseLock = safeBaseLock;
+    if (item.Property.LockedBy !== effectiveBcBaseLock) {
+      logger.warn(`BaseLock ${effectiveBcBaseLock} (logical: ${logicalBaseLock}) was rejected by ValidationSanitizeLock on ${groupName}, falling back to ExclusivePadlock`);
+      effectiveBcBaseLock = "ExclusivePadlock" /* EXCLUSIVE */;
+      if (!(logicalBaseLock === "LoversPadlock" /* LOVERS */ && getAfcLoverMemberNumbers(Player).length > 0)) {
+        logicalBaseLock = "ExclusivePadlock" /* EXCLUSIVE */;
+        if (modStorage.deviousPadlock.itemGroups?.[groupName]) {
+          modStorage.deviousPadlock.itemGroups[groupName].baseLock = logicalBaseLock;
+        }
+        unsyncItemGroups([groupName], false);
       }
-      unsyncItemGroups([groupName], false);
       item.Property.IsDeviousLock = true;
       if (preserveHonestMarker) {
         item.Property.HonestLock = HONEST_LOCK_MARKER;
       }
-      item.Property.LockedBy = safeBaseLock;
-      item.Property.LockMemberNumber = owner;
+      item.Property.LockedBy = effectiveBcBaseLock;
+      item.Property.LockMemberNumber = getEffectiveLockMemberNumber(Player, owner, logicalBaseLock, effectiveBcBaseLock);
       item.Property.Effect ??= [];
       if (!item.Property.Effect.includes("Lock")) {
         item.Property.Effect.push("Lock");
@@ -11498,7 +11510,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
         item.Property.HonestLock = HONEST_LOCK_MARKER;
       }
     }
-    return safeBaseLock;
+    return logicalBaseLock;
   }
   function canUseBasePadlock(target1, target2, padlockOwner, baseLock) {
     const isWearerOwner = target2.IsOwnedByCharacter(target1);
@@ -11886,8 +11898,9 @@ One of mods you are using is using an old version of SDK. It will work for now b
             unsyncItemGroups([groupName], false);
             sync = true;
           }
+          const expectedBcBaseLock = getEffectiveBcBaseLock(Player, basePadlock);
           const nameSame = currentItem?.Asset?.Name === savedItem.name;
-          if (nameSame && currentItem && currentItem.Property?.LockedBy === basePadlock) {
+          if (nameSame && currentItem && currentItem.Property?.LockedBy === expectedBcBaseLock) {
             currentItem.Property ??= {};
             if (currentItem.Property.IsDeviousLock !== true) {
               currentItem.Property.IsDeviousLock = true;
@@ -11897,7 +11910,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
             }
           }
           const propertyMinimized = currentItem !== null ? ItemPropertiesCompress(currentItem) : {};
-          const padlockSame = nameSame && isDeviousLock(currentItem) && currentItem?.Property?.LockedBy === basePadlock;
+          const padlockSame = nameSame && isDeviousLock(currentItem) && currentItem?.Property?.LockedBy === expectedBcBaseLock;
           const getValidProperties = (properties) => {
             if (!CommonIsObject(properties)) return properties;
             const validProperties = {};
@@ -12108,8 +12121,9 @@ One of mods you are using is using an old version of SDK. It will work for now b
         const settings = getPadlockSettings(Player, groupName);
         if (!settings) continue;
         const currentItem = InventoryGet(Player, groupName);
-        const expectedBaseLock = resolveSafeBaseLock(Player, settings.owner, settings.baseLock);
-        const isMissingOrUnlocked = !currentItem || currentItem.Asset?.Name !== settings.item.name || currentItem.Property?.LockedBy !== expectedBaseLock;
+        const logicalBaseLock = resolveSafeBaseLock(Player, settings.owner, settings.baseLock);
+        const expectedBcBaseLock = getEffectiveBcBaseLock(Player, logicalBaseLock);
+        const isMissingOrUnlocked = !currentItem || currentItem.Asset?.Name !== settings.item.name || currentItem.Property?.LockedBy !== expectedBcBaseLock;
         if (isMissingOrUnlocked) {
           const firstSeen = missingProtectedLockSince.get(groupName);
           if (firstSeen === void 0) {
@@ -12150,14 +12164,15 @@ One of mods you are using is using an old version of SDK. It will work for now b
     const previousLockedBy = item.Property.LockedBy;
     const previousLockMemberNumber = item.Property.LockMemberNumber;
     const baseLock = resolveSafeBaseLock(Player, padlockSettings.owner, padlockSettings.baseLock);
-    const effectiveLockMemberNumber = getEffectiveLockMemberNumber(Player, padlockSettings.owner, baseLock);
+    const expectedBcBaseLock = getEffectiveBcBaseLock(Player, baseLock);
+    const effectiveLockMemberNumber = getEffectiveLockMemberNumber(Player, padlockSettings.owner, baseLock, expectedBcBaseLock);
     let changed = false;
     if (padlockSettings.baseLock && baseLock !== padlockSettings.baseLock) {
       modStorage.deviousPadlock.itemGroups[groupName].baseLock = baseLock;
       unsyncItemGroups([groupName], false);
       changed = true;
     }
-    if (previousLockedBy !== baseLock || previousLockMemberNumber !== effectiveLockMemberNumber) {
+    if (previousLockedBy !== expectedBcBaseLock || previousLockMemberNumber !== effectiveLockMemberNumber) {
       const appliedBaseLock = ensureValidatedDeviousLock(item, groupName, padlockSettings.owner, baseLock);
       modStorage.deviousPadlock.itemGroups[groupName].baseLock = appliedBaseLock;
       modStorage.deviousPadlock.itemGroups[groupName].item = getSavedItemData(item);
@@ -12497,14 +12512,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
     });
     [
       "ExtendedItemRequirementCheckMessage",
-      "ExtendedItemRequirementCheckMessageMemo",
-      "ExtendedItemValidate",
-      "TypedItemValidate",
-      "ModularItemValidate",
-      "VibratingItemValidate",
-      "VariableHeightValidate",
-      "TextItemValidate",
-      "NoArchValidate"
+      "ExtendedItemValidate"
     ].forEach((fnName) => {
       safeHookOptional(fnName, HookPriority.ADD_BEHAVIOR, (args, next) => {
         extendedItemStateCheckDepth++;
@@ -12538,40 +12546,6 @@ One of mods you are using is using an old version of SDK. It will work for now b
         if (settings && wornItem && isDeviousLock(wornItem, target) && (wornItem.Property?.LockedBy === "LoversPadlock" /* LOVERS */ || settings.baseLock === "LoversPadlock" /* LOVERS */) && canUnlockPadlock(focusGroup, Player, target)) {
           return true;
         }
-      }
-      return next(args);
-    });
-    [
-      "ExtendedItemRequirementCheckMessage",
-      "ExtendedItemRequirementCheckMessageMemo",
-      "ExtendedItemValidate",
-      "TypedItemValidate",
-      "ModularItemValidate",
-      "VibratingItemValidate",
-      "VariableHeightValidate",
-      "TextItemValidate",
-      "NoArchValidate"
-    ].forEach((fnName) => {
-      safeHookOptional(fnName, HookPriority.ADD_BEHAVIOR, (args, next) => {
-        extendedItemStateCheckDepth++;
-        try {
-          return next(args);
-        } finally {
-          extendedItemStateCheckDepth--;
-        }
-      });
-    });
-    safeHookOptional("InventoryOwnerOnlyItem", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
-      const item = args[0];
-      if (canBypassBaseLockRestrictionForItem(item, "owner")) {
-        return false;
-      }
-      return next(args);
-    });
-    safeHookOptional("InventoryLoverOnlyItem", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
-      const item = args[0];
-      if (canBypassBaseLockRestrictionForItem(item, "lover")) {
-        return false;
       }
       return next(args);
     });
