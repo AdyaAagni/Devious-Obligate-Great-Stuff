@@ -1906,13 +1906,118 @@ function isValidBaseLockForOwner(wearer: Character, ownerId: number, baseLock: B
 	return false;
 }
 
-function getEffectiveLockMemberNumber(wearer: Character, ownerId: number, baseLock: BasePadlock): number {
-	if (baseLock === BasePadlock.LOVERS) {
+/**
+ * Resolves the underlying Bondage Club lock asset to place on the item.
+ * Vanilla BC's ValidationSanitizeLock deletes LoversPadlock on characters with 0 vanilla BC lovers
+ * (including on other players' clients). For AFC-only wearers, we keep DOGS' logical baseLock as
+ * LoversPadlock (preserving all LoversPadlock rules) while using ExclusivePadlock as the BC carrier.
+ */
+function getEffectiveBcBaseLock(wearer: Character, logicalBaseLock: BasePadlock): BasePadlock {
+	if (logicalBaseLock === BasePadlock.LOVERS && getVanillaLoverMemberNumbers(wearer).length === 0) {
+		return BasePadlock.EXCLUSIVE;
+	}
+	return logicalBaseLock;
+}
+
+function getEffectiveLockMemberNumber(
+	wearer: Character,
+	ownerId: number,
+	logicalBaseLock: BasePadlock,
+	bcBaseLock: BasePadlock = getEffectiveBcBaseLock(wearer, logicalBaseLock)
+): number {
+	if (bcBaseLock === BasePadlock.LOVERS) {
 		// Prefer a vanilla BC lover for LockMemberNumber so BC's ValidationSanitizeLock never strips LoversPadlock
 		const vanillaLovers = getVanillaLoverMemberNumbers(wearer);
 		if (vanillaLovers.includes(ownerId)) {
 			return ownerId;
 		}
+		if (vanillaLovers.length > 0) {
+			return vanillaLovers[0];
+		}
+	}
+	if (logicalBaseLock === BasePadlock.LOVERS && bcBaseLock === BasePadlock.EXCLUSIVE) {
+		// On AFC-only wearers, if self-locked with LoversPadlock, assign an AFC lover as the BC ExclusivePadlock holder
+		// so the wearer cannot natively unlock it in vanilla BC either.
+		if (ownerId === wearer.MemberNumber) {
+			const afcLovers = getAfcLoverMemberNumbers(wearer);
+			if (afcLovers.length > 0) {
+				return afcLovers[0];
+			}
+		}
+		return ownerId;
+	}
+	if (bcBaseLock === BasePadlock.OWNER) {
+		if (typeof wearer.Ownership?.MemberNumber === "number") {
+			return wearer.Ownership.MemberNumber;
+		}
+	}
+	return ownerId;
+}
+
+function resolveSafeBaseLock(wearer: Character, ownerId: number, baseLock?: BasePadlock): BasePadlock {
+	const candidate = baseLock ?? BasePadlock.EXCLUSIVE;
+	if (isValidBaseLockForOwner(wearer, ownerId, candidate)) {
+		return candidate;
+	}
+	return BasePadlock.EXCLUSIVE;
+}
+
+function ensureValidatedDeviousLock(
+	item: Item,
+	groupName: AssetGroupItemName,
+	owner: number,
+	requestedBaseLock?: BasePadlock
+): BasePadlock {
+	const preserveHonestMarker = modStorage.deviousPadlock.itemGroups?.[groupName]?.lockTag === HONEST_LOCK_MARKER;
+	let logicalBaseLock = resolveSafeBaseLock(Player, owner, requestedBaseLock);
+	let effectiveBcBaseLock = getEffectiveBcBaseLock(Player, logicalBaseLock);
+	const effectiveLockMemberNumber = getEffectiveLockMemberNumber(Player, owner, logicalBaseLock, effectiveBcBaseLock);
+	item.Property ??= {};
+	item.Property.IsDeviousLock = true;
+	if (preserveHonestMarker) {
+		(item.Property as Record<string, unknown>).HonestLock = HONEST_LOCK_MARKER;
+	}
+	item.Property.LockedBy = effectiveBcBaseLock;
+	item.Property.LockMemberNumber = effectiveLockMemberNumber;
+	item.Property.Effect ??= [];
+	if (!item.Property.Effect.includes("Lock")) {
+		item.Property.Effect.push("Lock");
+	}
+	item.Property.Effect = [...new Set(item.Property.Effect)];
+
+	ValidationSanitizeLock(Player, item);
+
+	if (item.Property.LockedBy !== effectiveBcBaseLock) {
+		logger.warn(`BaseLock ${effectiveBcBaseLock} (logical: ${logicalBaseLock}) was rejected by ValidationSanitizeLock on ${groupName}, falling back to ExclusivePadlock`);
+		effectiveBcBaseLock = BasePadlock.EXCLUSIVE;
+		if (!(logicalBaseLock === BasePadlock.LOVERS && getAfcLoverMemberNumbers(Player).length > 0)) {
+			logicalBaseLock = BasePadlock.EXCLUSIVE;
+			if (modStorage.deviousPadlock.itemGroups?.[groupName]) {
+				modStorage.deviousPadlock.itemGroups[groupName]!.baseLock = logicalBaseLock;
+			}
+			unsyncItemGroups([groupName], false);
+		}
+		item.Property.IsDeviousLock = true;
+		if (preserveHonestMarker) {
+			(item.Property as Record<string, unknown>).HonestLock = HONEST_LOCK_MARKER;
+		}
+		item.Property.LockedBy = effectiveBcBaseLock;
+		item.Property.LockMemberNumber = getEffectiveLockMemberNumber(Player, owner, logicalBaseLock, effectiveBcBaseLock);
+		item.Property.Effect ??= [];
+		if (!item.Property.Effect.includes("Lock")) {
+			item.Property.Effect.push("Lock");
+		}
+		item.Property.Effect = [...new Set(item.Property.Effect)];
+		ValidationSanitizeLock(Player, item);
+	} else {
+		item.Property.IsDeviousLock = true;
+		if (preserveHonestMarker) {
+			(item.Property as Record<string, unknown>).HonestLock = HONEST_LOCK_MARKER;
+		}
+	}
+
+	return logicalBaseLock;
+}
 		if (vanillaLovers.length > 0) {
 			return vanillaLovers[0];
 		}
@@ -2565,10 +2670,11 @@ function checkDeviousPadlocks(
 					unsyncItemGroups([groupName], false);
 					sync = true;
 				}
+				const expectedBcBaseLock = getEffectiveBcBaseLock(Player, basePadlock);
 
 				const nameSame = currentItem?.Asset?.Name === savedItem.name;
 
-				if (nameSame && currentItem && currentItem.Property?.LockedBy === basePadlock) {
+				if (nameSame && currentItem && currentItem.Property?.LockedBy === expectedBcBaseLock) {
 					currentItem.Property ??= {};
 					if (currentItem.Property.IsDeviousLock !== true) {
 						currentItem.Property.IsDeviousLock = true;
@@ -2579,8 +2685,7 @@ function checkDeviousPadlocks(
 				}
 
 				const propertyMinimized = currentItem !== null ? ItemPropertiesCompress(currentItem) : {};
-				const padlockSame = nameSame && isDeviousLock(currentItem) && currentItem?.Property?.LockedBy === basePadlock;
-
+				const padlockSame = nameSame && isDeviousLock(currentItem) && currentItem?.Property?.LockedBy === expectedBcBaseLock;
 				const getValidProperties = (properties: ItemPropertiesMinimized | undefined) => {
 					if (!CommonIsObject(properties)) return properties;
 					const validProperties: ItemPropertiesMinimized = {};
@@ -2853,11 +2958,12 @@ function checkDeviousPadlocksTimers(): void {
 			const settings = getPadlockSettings(Player, groupName);
 			if (!settings) continue;
 			const currentItem = InventoryGet(Player, groupName);
-			const expectedBaseLock = resolveSafeBaseLock(Player, settings.owner, settings.baseLock);
+			const logicalBaseLock = resolveSafeBaseLock(Player, settings.owner, settings.baseLock);
+			const expectedBcBaseLock = getEffectiveBcBaseLock(Player, logicalBaseLock);
 			const isMissingOrUnlocked =
 				!currentItem ||
 				currentItem.Asset?.Name !== settings.item.name ||
-				currentItem.Property?.LockedBy !== expectedBaseLock;
+				currentItem.Property?.LockedBy !== expectedBcBaseLock;
 
 			if (isMissingOrUnlocked) {
 				const firstSeen = missingProtectedLockSince.get(groupName);
@@ -2902,14 +3008,15 @@ function applyEffectiveBaseLockToPadlock(groupName: AssetGroupItemName): boolean
 	const previousLockedBy = item.Property.LockedBy;
 	const previousLockMemberNumber = item.Property.LockMemberNumber;
 	const baseLock = resolveSafeBaseLock(Player, padlockSettings.owner, padlockSettings.baseLock);
-	const effectiveLockMemberNumber = getEffectiveLockMemberNumber(Player, padlockSettings.owner, baseLock);
+	const expectedBcBaseLock = getEffectiveBcBaseLock(Player, baseLock);
+	const effectiveLockMemberNumber = getEffectiveLockMemberNumber(Player, padlockSettings.owner, baseLock, expectedBcBaseLock);
 	let changed = false;
 	if (padlockSettings.baseLock && baseLock !== padlockSettings.baseLock) {
 		modStorage.deviousPadlock.itemGroups![groupName]!.baseLock = baseLock;
 		unsyncItemGroups([groupName], false);
 		changed = true;
 	}
-	if (previousLockedBy !== baseLock || previousLockMemberNumber !== effectiveLockMemberNumber) {
+	if (previousLockedBy !== expectedBcBaseLock || previousLockMemberNumber !== effectiveLockMemberNumber) {
 		const appliedBaseLock = ensureValidatedDeviousLock(item, groupName, padlockSettings.owner, baseLock);
 		modStorage.deviousPadlock.itemGroups![groupName]!.baseLock = appliedBaseLock;
 		modStorage.deviousPadlock.itemGroups![groupName]!.item = getSavedItemData(item);
@@ -3392,14 +3499,7 @@ export async function loadDeviousPadlock(): Promise<void> {
 	// Track Extended Item validation calls so DialogCanUnlock knows BC is checking item state editing, not padlock removal
 	[
 		"ExtendedItemRequirementCheckMessage",
-		"ExtendedItemRequirementCheckMessageMemo",
-		"ExtendedItemValidate",
-		"TypedItemValidate",
-		"ModularItemValidate",
-		"VibratingItemValidate",
-		"VariableHeightValidate",
-		"TextItemValidate",
-		"NoArchValidate"
+		"ExtendedItemValidate"
 	].forEach((fnName) => {
 		safeHookOptional(fnName, HookPriority.ADD_BEHAVIOR, (args, next) => {
 			extendedItemStateCheckDepth++;
@@ -3411,9 +3511,9 @@ export async function loadDeviousPadlock(): Promise<void> {
 		});
 	});
 
-	// Allow authorized DOGS keyholders (e.g. Member Numbers on OwnerPadlock / LoversPadlock) to open & configure
-	// locked items like Chastity Belts, while non-DOGS players remain natively blocked by Bondage Club.
-	safeHookOptional("InventoryOwnerOnlyItem", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
+	// Allow authorized DOGS keyholders (e.g. lock creators, AFC Lovers, and Member Numbers on OwnerPadlock / LoversPadlock)
+	// to interact with / unlock according to DOGS rules, while non-DOGS players remain natively blocked by Bondage Club.
+	safeHookOptional("InventoryOwnerOnlyItem", TOP_HOOK_PRIORITY, (args, next) => {
 		const item = args[0] as Item | undefined;
 		if (canBypassBaseLockRestrictionForItem(item, "owner")) {
 			return false;
@@ -3421,10 +3521,30 @@ export async function loadDeviousPadlock(): Promise<void> {
 		return next(args);
 	});
 
-	safeHookOptional("InventoryLoverOnlyItem", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
+	safeHookOptional("InventoryLoverOnlyItem", TOP_HOOK_PRIORITY, (args, next) => {
 		const item = args[0] as Item | undefined;
 		if (canBypassBaseLockRestrictionForItem(item, "lover")) {
 			return false;
+		}
+		return next(args);
+	});
+
+	// Ensure BC dialog checks recognize lock creators & AFC Extended Lovers while a DOGS LoversPadlock slot is focused
+	safeHookOptional("DialogIsLover", TOP_HOOK_PRIORITY, (args, next) => {
+		const target = (args[0] as Character | undefined) ?? CurrentCharacter;
+		const focusGroup = target?.FocusGroup?.Name as AssetGroupItemName | undefined;
+		if (target && focusGroup && (target.IsPlayer() || target.DOGS)) {
+			const wornItem = InventoryGet(target, focusGroup);
+			const settings = getPadlockSettings(target, focusGroup);
+			if (
+				settings &&
+				wornItem &&
+				isDeviousLock(wornItem, target) &&
+				(wornItem.Property?.LockedBy === BasePadlock.LOVERS || settings.baseLock === BasePadlock.LOVERS) &&
+				canUnlockPadlock(focusGroup, Player, target)
+			) {
+				return true;
+			}
 		}
 		return next(args);
 	});
