@@ -9492,15 +9492,15 @@ One of mods you are using is using an old version of SDK. It will work for now b
     if (!immersive && !modStorage.remoteControl.state) return false;
     const effectiveRole = immersive ? mapPutMinimumRoleToRemoteRole(modStorage.deviousPadlock?.putMinimumRole) : modStorage.remoteControl.connectMinimumRole;
     if (effectiveRole === 1 /* WHITELIST */) {
-      return isLoverOfLocalPlayerByMemberNumber(targetId) || Player.IsOwnedByMemberNumber(targetId) || Player.WhiteList.includes(targetId);
+      return Player.IsLoverOfMemberNumber(targetId) || Player.IsOwnedByMemberNumber(targetId) || Player.WhiteList.includes(targetId);
     }
     if (effectiveRole === 2 /* LOVER */) {
-      return isLoverOfLocalPlayerByMemberNumber(targetId) || Player.IsOwnedByMemberNumber(targetId);
+      return Player.IsLoverOfMemberNumber(targetId) || Player.IsOwnedByMemberNumber(targetId);
     }
     if (effectiveRole === 3 /* OWNER */) {
       return Player.IsOwnedByMemberNumber(targetId);
     }
-    return Player.FriendList.includes(targetId) || Player.WhiteList.includes(targetId) || isLoverOfLocalPlayerByMemberNumber(targetId) || Player.IsOwnedByMemberNumber(targetId);
+    return Player.FriendList.includes(targetId) || Player.WhiteList.includes(targetId) || Player.IsLoverOfMemberNumber(targetId) || Player.IsOwnedByMemberNumber(targetId);
   }
   function resolveSafeOnlineId(memberNumber, preferredId) {
     if (typeof preferredId === "string" && preferredId.trim() !== "") {
@@ -10079,7 +10079,6 @@ One of mods you are using is using an old version of SDK. It will work for now b
   var legitLeashLeaveUntil = 0;
   var lastKnownOwnershipStage = null;
   var lastKnownOwnerMemberNumber = null;
-  var lastSyncedAfcLoversSignature = null;
   var hasInstalledCheatCommandKeyGuard = false;
   var activeCheatCommandUntil = 0;
   var activeCheatCommandTargetNumber = null;
@@ -11281,82 +11280,8 @@ One of mods you are using is using an old version of SDK. It will work for now b
   function isInFamilyOfCharacter(a, b) {
     return a.IsInFamilyOfMemberNumber(b.MemberNumber ?? -1);
   }
-  function extractAfcLoverNumbersFromData(rawAfcData) {
-    if (!rawAfcData) return [];
-    let parsed = rawAfcData;
-    if (typeof parsed === "string") {
-      try {
-        parsed = JSON.parse(parsed);
-      } catch {
-        try {
-          if (typeof LZString?.decompressFromBase64 === "function") {
-            const decompressed = LZString.decompressFromBase64(parsed);
-            if (decompressed) parsed = JSON.parse(decompressed);
-          }
-        } catch {
-          return [];
-        }
-      }
-    }
-    if (!parsed || typeof parsed !== "object") return [];
-    const lovers = parsed.lovers;
-    if (!Array.isArray(lovers)) return [];
-    const numbers = /* @__PURE__ */ new Set();
-    for (const entry of lovers) {
-      if (typeof entry === "number" && Number.isInteger(entry) && entry >= 0) {
-        numbers.add(entry);
-      } else if (entry && typeof entry === "object") {
-        const rec = entry;
-        const rawNum = rec.memberNumber ?? rec.MemberNumber;
-        const parsedNum = typeof rawNum === "number" ? rawNum : Number(rawNum);
-        if (Number.isInteger(parsedNum) && parsedNum >= 0) {
-          numbers.add(parsedNum);
-        }
-      }
-    }
-    return [...numbers];
-  }
-  function getLocalAfcLoverMemberNumbers() {
-    try {
-      const extSettings = Player?.ExtensionSettings;
-      return extractAfcLoverNumbersFromData(extSettings?.AFC_Data);
-    } catch {
-      return [];
-    }
-  }
-  function getAfcLoverMemberNumbers(character) {
-    if (!character) return [];
-    if (character.IsPlayer()) {
-      return getLocalAfcLoverMemberNumbers();
-    }
-    const numbers = /* @__PURE__ */ new Set();
-    const syncedAfc = character.DOGS?.afcLovers;
-    if (Array.isArray(syncedAfc)) {
-      for (const num of syncedAfc) {
-        if (typeof num === "number" && Number.isInteger(num) && num >= 0) {
-          numbers.add(num);
-        }
-      }
-    }
-    const extSettings = character.ExtensionSettings;
-    if (extSettings?.AFC_Data) {
-      for (const num of extractAfcLoverNumbersFromData(extSettings.AFC_Data)) {
-        numbers.add(num);
-      }
-    }
-    return [...numbers];
-  }
-  function isLoverOfLocalPlayerByMemberNumber(memberNumber) {
-    if (!Number.isInteger(memberNumber)) return false;
-    return Player.IsLoverOfMemberNumber(memberNumber) || getLocalAfcLoverMemberNumbers().includes(memberNumber);
-  }
   function isLoverPair(a, b) {
-    if (a.IsLoverOfCharacter(b) || b.IsLoverOfCharacter(a)) return true;
-    const numA = a.MemberNumber;
-    const numB = b.MemberNumber;
-    if (typeof numB === "number" && getAfcLoverMemberNumbers(a).includes(numB)) return true;
-    if (typeof numA === "number" && getAfcLoverMemberNumbers(b).includes(numA)) return true;
-    return false;
+    return a.IsLoverOfCharacter(b) || b.IsLoverOfCharacter(a);
   }
   function resolvePadlockGroupName(target, item) {
     const rawGroup = item?.Asset?.Group?.Name;
@@ -11386,7 +11311,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
     }
     return false;
   }
-  function getVanillaLoverMemberNumbers(character) {
+  function getLoverMemberNumbers(character) {
     const numbers = /* @__PURE__ */ new Set();
     const charWithHelper = character;
     if (typeof charWithHelper.GetLoversNumbers === "function") {
@@ -11408,13 +11333,6 @@ One of mods you are using is using an old version of SDK. It will work for now b
     }
     return [...numbers];
   }
-  function getLoverMemberNumbers(character) {
-    const numbers = new Set(getVanillaLoverMemberNumbers(character));
-    for (const afcNum of getAfcLoverMemberNumbers(character)) {
-      numbers.add(afcNum);
-    }
-    return [...numbers];
-  }
   function isValidBaseLockForOwner(wearer, ownerId, baseLock) {
     if (baseLock === "ExclusivePadlock" /* EXCLUSIVE */) return true;
     if (baseLock === "LoversPadlock" /* LOVERS */) {
@@ -11425,32 +11343,17 @@ One of mods you are using is using an old version of SDK. It will work for now b
     }
     return false;
   }
-  function getEffectiveBcBaseLock(wearer, logicalBaseLock) {
-    if (logicalBaseLock === "LoversPadlock" /* LOVERS */ && getVanillaLoverMemberNumbers(wearer).length === 0) {
-      return "ExclusivePadlock" /* EXCLUSIVE */;
-    }
-    return logicalBaseLock;
-  }
-  function getEffectiveLockMemberNumber(wearer, ownerId, logicalBaseLock, bcBaseLock = getEffectiveBcBaseLock(wearer, logicalBaseLock)) {
-    if (bcBaseLock === "LoversPadlock" /* LOVERS */) {
-      const vanillaLovers = getVanillaLoverMemberNumbers(wearer);
-      if (vanillaLovers.includes(ownerId)) {
+  function getEffectiveLockMemberNumber(wearer, ownerId, baseLock) {
+    if (baseLock === "LoversPadlock" /* LOVERS */) {
+      const loverNumbers = getLoverMemberNumbers(wearer);
+      if (loverNumbers.includes(ownerId)) {
         return ownerId;
       }
-      if (vanillaLovers.length > 0) {
-        return vanillaLovers[0];
+      if (loverNumbers.length > 0) {
+        return loverNumbers[0];
       }
     }
-    if (logicalBaseLock === "LoversPadlock" /* LOVERS */ && bcBaseLock === "ExclusivePadlock" /* EXCLUSIVE */) {
-      if (ownerId === wearer.MemberNumber) {
-        const afcLovers = getAfcLoverMemberNumbers(wearer);
-        if (afcLovers.length > 0) {
-          return afcLovers[0];
-        }
-      }
-      return ownerId;
-    }
-    if (bcBaseLock === "OwnerPadlock" /* OWNER */) {
+    if (baseLock === "OwnerPadlock" /* OWNER */) {
       if (typeof wearer.Ownership?.MemberNumber === "number") {
         return wearer.Ownership.MemberNumber;
       }
@@ -11466,15 +11369,14 @@ One of mods you are using is using an old version of SDK. It will work for now b
   }
   function ensureValidatedDeviousLock(item, groupName, owner, requestedBaseLock) {
     const preserveHonestMarker = modStorage.deviousPadlock.itemGroups?.[groupName]?.lockTag === HONEST_LOCK_MARKER;
-    let logicalBaseLock = resolveSafeBaseLock(Player, owner, requestedBaseLock);
-    let effectiveBcBaseLock = getEffectiveBcBaseLock(Player, logicalBaseLock);
-    const effectiveLockMemberNumber = getEffectiveLockMemberNumber(Player, owner, logicalBaseLock, effectiveBcBaseLock);
+    let safeBaseLock = resolveSafeBaseLock(Player, owner, requestedBaseLock);
+    const effectiveLockMemberNumber = getEffectiveLockMemberNumber(Player, owner, safeBaseLock);
     item.Property ??= {};
     item.Property.IsDeviousLock = true;
     if (preserveHonestMarker) {
       item.Property.HonestLock = HONEST_LOCK_MARKER;
     }
-    item.Property.LockedBy = effectiveBcBaseLock;
+    item.Property.LockedBy = safeBaseLock;
     item.Property.LockMemberNumber = effectiveLockMemberNumber;
     item.Property.Effect ??= [];
     if (!item.Property.Effect.includes("Lock")) {
@@ -11482,22 +11384,19 @@ One of mods you are using is using an old version of SDK. It will work for now b
     }
     item.Property.Effect = [...new Set(item.Property.Effect)];
     ValidationSanitizeLock(Player, item);
-    if (item.Property.LockedBy !== effectiveBcBaseLock) {
-      logger.warn(`BaseLock ${effectiveBcBaseLock} (logical: ${logicalBaseLock}) was rejected by ValidationSanitizeLock on ${groupName}, falling back to ExclusivePadlock`);
-      effectiveBcBaseLock = "ExclusivePadlock" /* EXCLUSIVE */;
-      if (!(logicalBaseLock === "LoversPadlock" /* LOVERS */ && getAfcLoverMemberNumbers(Player).length > 0)) {
-        logicalBaseLock = "ExclusivePadlock" /* EXCLUSIVE */;
-        if (modStorage.deviousPadlock.itemGroups?.[groupName]) {
-          modStorage.deviousPadlock.itemGroups[groupName].baseLock = logicalBaseLock;
-        }
-        unsyncItemGroups([groupName], false);
+    if (item.Property.LockedBy !== safeBaseLock) {
+      logger.warn(`BaseLock ${safeBaseLock} was rejected by ValidationSanitizeLock on ${groupName}, falling back to ExclusivePadlock`);
+      safeBaseLock = "ExclusivePadlock" /* EXCLUSIVE */;
+      if (modStorage.deviousPadlock.itemGroups?.[groupName]) {
+        modStorage.deviousPadlock.itemGroups[groupName].baseLock = safeBaseLock;
       }
+      unsyncItemGroups([groupName], false);
       item.Property.IsDeviousLock = true;
       if (preserveHonestMarker) {
         item.Property.HonestLock = HONEST_LOCK_MARKER;
       }
-      item.Property.LockedBy = effectiveBcBaseLock;
-      item.Property.LockMemberNumber = getEffectiveLockMemberNumber(Player, owner, logicalBaseLock, effectiveBcBaseLock);
+      item.Property.LockedBy = safeBaseLock;
+      item.Property.LockMemberNumber = owner;
       item.Property.Effect ??= [];
       if (!item.Property.Effect.includes("Lock")) {
         item.Property.Effect.push("Lock");
@@ -11510,7 +11409,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
         item.Property.HonestLock = HONEST_LOCK_MARKER;
       }
     }
-    return logicalBaseLock;
+    return safeBaseLock;
   }
   function canUseBasePadlock(target1, target2, padlockOwner, baseLock) {
     const isWearerOwner = target2.IsOwnedByCharacter(target1);
@@ -11604,7 +11503,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
     if (actorMemberNumber === owner || memberNumbers.includes(actorMemberNumber)) return true;
     if (minimumRole === 0 /* EVERYONE_EXCEPT_WEARER */) return actorMemberNumber !== Player.MemberNumber;
     const isOwner = Player.IsOwnedByMemberNumber(actorMemberNumber);
-    const isLover = isLoverOfLocalPlayerByMemberNumber(actorMemberNumber);
+    const isLover = Player.IsLoverOfMemberNumber(actorMemberNumber);
     const isFamily = Player.IsInFamilyOfMemberNumber(actorMemberNumber);
     const isWhitelisted = Player.WhiteList.includes(actorMemberNumber);
     const isOnFriendList = Player.FriendList.includes(actorMemberNumber);
@@ -11632,7 +11531,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
     if (baseLock === "ExclusivePadlock" /* EXCLUSIVE */ && memberNumbers.includes(actorMemberNumber)) return true;
     if (minimumRole === 0 /* EVERYONE_EXCEPT_WEARER */) return actorMemberNumber !== Player.MemberNumber;
     const isOwner = Player.IsOwnedByMemberNumber(actorMemberNumber);
-    const isLover = isLoverOfLocalPlayerByMemberNumber(actorMemberNumber);
+    const isLover = Player.IsLoverOfMemberNumber(actorMemberNumber);
     const isFamily = Player.IsInFamilyOfMemberNumber(actorMemberNumber);
     const isWhitelisted = Player.WhiteList.includes(actorMemberNumber);
     const isOnFriendList = Player.FriendList.includes(actorMemberNumber);
@@ -11654,7 +11553,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
     if (actorMemberNumber === Player.MemberNumber) return true;
     if (minimumRole === 3 /* PUBLIC */) return true;
     const isOwner = Player.IsOwnedByMemberNumber(actorMemberNumber);
-    const isLover = isLoverOfLocalPlayerByMemberNumber(actorMemberNumber);
+    const isLover = Player.IsLoverOfMemberNumber(actorMemberNumber);
     const isFamily = Player.IsInFamilyOfMemberNumber(actorMemberNumber);
     const isWhitelisted = Player.WhiteList.includes(actorMemberNumber);
     const isOnFriendList = Player.FriendList.includes(actorMemberNumber);
@@ -11898,9 +11797,8 @@ One of mods you are using is using an old version of SDK. It will work for now b
             unsyncItemGroups([groupName], false);
             sync = true;
           }
-          const expectedBcBaseLock = getEffectiveBcBaseLock(Player, basePadlock);
           const nameSame = currentItem?.Asset?.Name === savedItem.name;
-          if (nameSame && currentItem && currentItem.Property?.LockedBy === expectedBcBaseLock) {
+          if (nameSame && currentItem && currentItem.Property?.LockedBy === basePadlock) {
             currentItem.Property ??= {};
             if (currentItem.Property.IsDeviousLock !== true) {
               currentItem.Property.IsDeviousLock = true;
@@ -11910,7 +11808,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
             }
           }
           const propertyMinimized = currentItem !== null ? ItemPropertiesCompress(currentItem) : {};
-          const padlockSame = nameSame && isDeviousLock(currentItem) && currentItem?.Property?.LockedBy === expectedBcBaseLock;
+          const padlockSame = nameSame && isDeviousLock(currentItem) && currentItem?.Property?.LockedBy === basePadlock;
           const getValidProperties = (properties) => {
             if (!CommonIsObject(properties)) return properties;
             const validProperties = {};
@@ -12087,11 +11985,6 @@ One of mods you are using is using an old version of SDK. It will work for now b
   }
   function checkDeviousPadlocksTimers() {
     syncOwnershipTransitions();
-    const currentAfcSig = getLocalAfcLoverMemberNumbers().slice().sort((a, b) => a - b).join(",");
-    if (lastSyncedAfcLoversSignature !== null && currentAfcSig !== lastSyncedAfcLoversSignature) {
-      lastSyncedAfcLoversSignature = currentAfcSig;
-      scheduleStorageSync(300);
-    }
     if (!modStorage.deviousPadlock.itemGroups || deviousPadlockTriggerCooldown.state) return;
     let didUnlock = false;
     for (const _groupName in modStorage.deviousPadlock.itemGroups ?? {}) {
@@ -12121,9 +12014,8 @@ One of mods you are using is using an old version of SDK. It will work for now b
         const settings = getPadlockSettings(Player, groupName);
         if (!settings) continue;
         const currentItem = InventoryGet(Player, groupName);
-        const logicalBaseLock = resolveSafeBaseLock(Player, settings.owner, settings.baseLock);
-        const expectedBcBaseLock = getEffectiveBcBaseLock(Player, logicalBaseLock);
-        const isMissingOrUnlocked = !currentItem || currentItem.Asset?.Name !== settings.item.name || currentItem.Property?.LockedBy !== expectedBcBaseLock;
+        const expectedBaseLock = resolveSafeBaseLock(Player, settings.owner, settings.baseLock);
+        const isMissingOrUnlocked = !currentItem || currentItem.Asset?.Name !== settings.item.name || currentItem.Property?.LockedBy !== expectedBaseLock;
         if (isMissingOrUnlocked) {
           const firstSeen = missingProtectedLockSince.get(groupName);
           if (firstSeen === void 0) {
@@ -12164,15 +12056,14 @@ One of mods you are using is using an old version of SDK. It will work for now b
     const previousLockedBy = item.Property.LockedBy;
     const previousLockMemberNumber = item.Property.LockMemberNumber;
     const baseLock = resolveSafeBaseLock(Player, padlockSettings.owner, padlockSettings.baseLock);
-    const expectedBcBaseLock = getEffectiveBcBaseLock(Player, baseLock);
-    const effectiveLockMemberNumber = getEffectiveLockMemberNumber(Player, padlockSettings.owner, baseLock, expectedBcBaseLock);
+    const effectiveLockMemberNumber = getEffectiveLockMemberNumber(Player, padlockSettings.owner, baseLock);
     let changed = false;
     if (padlockSettings.baseLock && baseLock !== padlockSettings.baseLock) {
       modStorage.deviousPadlock.itemGroups[groupName].baseLock = baseLock;
       unsyncItemGroups([groupName], false);
       changed = true;
     }
-    if (previousLockedBy !== expectedBcBaseLock || previousLockMemberNumber !== effectiveLockMemberNumber) {
+    if (previousLockedBy !== baseLock || previousLockMemberNumber !== effectiveLockMemberNumber) {
       const appliedBaseLock = ensureValidatedDeviousLock(item, groupName, padlockSettings.owner, baseLock);
       modStorage.deviousPadlock.itemGroups[groupName].baseLock = appliedBaseLock;
       modStorage.deviousPadlock.itemGroups[groupName].item = getSavedItemData(item);
@@ -12263,7 +12154,6 @@ One of mods you are using is using an old version of SDK. It will work for now b
     hasLoadedDeviousPadlock = true;
     lastKnownOwnershipStage = typeof Player?.Ownership?.Stage === "number" ? Player.Ownership.Stage : null;
     lastKnownOwnerMemberNumber = typeof Player?.Ownership?.MemberNumber === "number" ? Player.Ownership.MemberNumber : null;
-    lastSyncedAfcLoversSignature = getLocalAfcLoverMemberNumbers().slice().sort((a, b) => a - b).join(",");
     let needsSync = pruneOrphanedSyncEntries();
     if (enforceImmersiveSettings()) {
       needsSync = true;
@@ -13183,12 +13073,10 @@ One of mods you are using is using an old version of SDK. It will work for now b
       if (entry.combination) compactEntry.combination = entry.combination;
       publicItemGroups[groupName] = compactEntry;
     }
-    const afcLovers = getLocalAfcLoverMemberNumbers();
     return {
       version: MOD_DATA.version || modStorage.version,
       remoteControl: modStorage.remoteControl ?? {},
       misc: {},
-      ...afcLovers.length > 0 ? { afcLovers } : {},
       deviousPadlock: {
         state: modStorage.deviousPadlock?.state,
         immersive: modStorage.deviousPadlock?.immersive,
