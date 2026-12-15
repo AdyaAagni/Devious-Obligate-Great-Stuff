@@ -13930,7 +13930,8 @@ One of mods you are using is using an old version of SDK. It will work for now b
         "Added a compact chat action message when syncing Devious Padlocks, listing all actually modified items (no message is posted if nothing changed).",
         "Added a multi-line Hint field (up to 500 characters) for both Password and PIN padlocks, automatically hidden from the wearer while blind.",
         "Added an optional Multi-Step Unlock (2FA) toggle requiring BOTH unlock permission and the Password/PIN to unlock (the lock creator remains exempt).",
-        "You can now place new Devious Padlocks remotely via Remote Control (/connect) if you have permission to lock the target."
+        "You can now place new Devious Padlocks remotely via Remote Control (/connect) if you have permission to lock the target.",
+        "Added a silent background update checker (for Experimental DOGS builds only) that notifies you once when a newer release is live."
       ]
     },
     {
@@ -14441,6 +14442,122 @@ One of mods you are using is using an old version of SDK. It will work for now b
     });
   }
 
+  // src/modules/updateChecker.ts
+  var INITIAL_CHECK_DELAY_MS = 45 * 1e3;
+  var CHECK_INTERVAL_MS = 20 * 60 * 1e3;
+  var FETCH_TIMEOUT_MS = 8e3;
+  var detectedBundleScriptUrl = captureBundleScriptUrl();
+  var hasStartedUpdateChecker = false;
+  var updateCheckIntervalId = null;
+  var lastNotifiedVersion = null;
+  function captureBundleScriptUrl() {
+    try {
+      const currentScript = document.currentScript;
+      if (currentScript?.src) {
+        return currentScript.src;
+      }
+      for (const script of Array.from(document.scripts)) {
+        if (script.src && script.src.includes("adyaaagni.github.io/Devious-Obligate-Great-Stuff")) {
+          return script.src;
+        }
+      }
+    } catch {
+    }
+    return null;
+  }
+  function resolveVersionJsonUrl() {
+    try {
+      if (detectedBundleScriptUrl) {
+        return new URL("version.json", detectedBundleScriptUrl).toString();
+      }
+    } catch {
+    }
+    const isBetaBuild = /beta/i.test(MOD_VERSION);
+    return isBetaBuild ? "https://adyaaagni.github.io/Devious-Obligate-Great-Stuff/beta/version.json" : "https://adyaaagni.github.io/Devious-Obligate-Great-Stuff/version.json";
+  }
+  function parseExperimentalVersion(rawVersion) {
+    const match = /experimental\s+(\d+)\.(\d+)(?:-(beta))?/i.exec(rawVersion.trim());
+    if (!match) return null;
+    const major = Number.parseInt(match[1], 10);
+    const minor = Number.parseInt(match[2], 10);
+    if (!Number.isFinite(major) || !Number.isFinite(minor)) return null;
+    return {
+      major,
+      minor,
+      isBeta: Boolean(match[3])
+    };
+  }
+  function isRemoteVersionNewer(remoteVersion, localVersion) {
+    const remote = parseExperimentalVersion(remoteVersion);
+    const local = parseExperimentalVersion(localVersion);
+    if (!remote || !local) return false;
+    if (remote.major !== local.major) return remote.major > local.major;
+    if (remote.minor !== local.minor) return remote.minor > local.minor;
+    return local.isBeta && !remote.isBeta;
+  }
+  function notifyUpdateAvailable(remoteVersion) {
+    if (lastNotifiedVersion === remoteVersion) return;
+    lastNotifiedVersion = remoteVersion;
+    try {
+      toastsManager.success({
+        title: "DOGS Update Available",
+        message: `${remoteVersion} is now live! Reload Bondage Club (F5) when convenient.`,
+        duration: 8e3
+      });
+    } catch (error) {
+      logger.warn("Failed to show update toast:", error);
+    }
+    try {
+      if (typeof ServerPlayerIsInChatRoom === "function" && ServerPlayerIsInChatRoom()) {
+        const notice = document.createElement("p");
+        notice.style.margin = "0";
+        notice.style.color = "#92400e";
+        notice.style.fontWeight = "bold";
+        notice.textContent = `DOGS Update Available: ${remoteVersion} is now live (you are currently on ${MOD_VERSION}). Please reload Bondage Club (F5) when convenient to update.`;
+        messagesManager.sendLocal(notice);
+      }
+    } catch (error) {
+      logger.warn("Failed to post local update notice:", error);
+    }
+  }
+  async function checkForDogsUpdate() {
+    if (false) return;
+    const versionUrl = resolveVersionJsonUrl();
+    const separator = versionUrl.includes("?") ? "&" : "?";
+    const requestUrl = `${versionUrl}${separator}t=${Date.now()}`;
+    const controller = typeof AbortController === "function" ? new AbortController() : null;
+    const timeoutId = controller ? window.setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS) : null;
+    try {
+      const response = await fetch(requestUrl, {
+        cache: "no-store",
+        signal: controller?.signal
+      });
+      if (!response.ok) return;
+      const payload = await response.json();
+      const remoteVersion = typeof payload?.version === "string" ? payload.version.trim() : "";
+      if (!remoteVersion) return;
+      if (isRemoteVersionNewer(remoteVersion, MOD_VERSION)) {
+        notifyUpdateAvailable(remoteVersion);
+      }
+    } catch {
+    } finally {
+      if (timeoutId !== null) {
+        window.clearTimeout(timeoutId);
+      }
+    }
+  }
+  function startUpdateChecker() {
+    if (hasStartedUpdateChecker) return;
+    hasStartedUpdateChecker = true;
+    if (false) return;
+    window.setTimeout(() => {
+      void checkForDogsUpdate();
+    }, INITIAL_CHECK_DELAY_MS);
+    updateCheckIntervalId = window.setInterval(() => {
+      void checkForDogsUpdate();
+    }, CHECK_INTERVAL_MS);
+  }
+
   // src/modules/dialogs.ts
   function loadDialogs() {
     safeHookOptional("CharacterBuildDialog", HookPriority.OBSERVE, (args, next) => {
@@ -14721,6 +14838,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
     loadDialogs();
     loadRemoteControl();
     void loadDeviousPadlock();
+    startUpdateChecker();
     logger.log(`Ready! ${MOD_VERSION}`);
     toastsManager.success({
       title: getText("toasts.mod_loaded", { name: "DOGS" }),
