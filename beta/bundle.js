@@ -9601,11 +9601,20 @@ One of mods you are using is using an old version of SDK. It will work for now b
   var remoteControlIsInteracting = false;
   var remoteControlTargetMemberNumber = null;
   var remoteControlTargetOnlineId = null;
+  var remoteControlNewDeviousPadlockGroups = /* @__PURE__ */ new Set();
+  var getRemoteControlTargetMemberNumber = () => remoteControlTargetMemberNumber;
+  var markRemoteControlDeviousPadlock = (groupName) => {
+    remoteControlNewDeviousPadlockGroups.add(groupName);
+  };
+  var unmarkRemoteControlDeviousPadlock = (groupName) => {
+    remoteControlNewDeviousPadlockGroups.delete(groupName);
+  };
   var setRemoteControlIsInteracting = (value) => {
     remoteControlIsInteracting = value;
     if (!value) {
       remoteControlTargetMemberNumber = null;
       remoteControlTargetOnlineId = null;
+      remoteControlNewDeviousPadlockGroups.clear();
     }
   };
   var remoteControlControllers = [];
@@ -9735,7 +9744,8 @@ One of mods you are using is using an old version of SDK. It will work for now b
           Title: Player.Title,
           WhiteList: Player.WhiteList.includes(senderNumber) ? [senderNumber] : [],
           Appearance: ServerAppearanceBundle(Player.Appearance)
-        }
+        },
+        dogsStorage: buildPublicSyncStorage()
       };
     });
     messagesManager.onRequest("remoteControlUpdate", (data, sender, senderName) => {
@@ -9747,7 +9757,8 @@ One of mods you are using is using an old version of SDK. It will work for now b
       }
       const beforeFullBundle = JSON.stringify(ServerAppearanceBundle(Player.Appearance));
       const beforeItems = snapshotItemSlots(Player);
-      applyRemoteControlAppearanceUpdate(senderNumber, data.bundle);
+      const newDeviousPadlockGroups = Array.isArray(data.newDeviousPadlockGroups) ? data.newDeviousPadlockGroups.filter((g) => typeof g === "string") : [];
+      applyRemoteControlAppearanceUpdate(senderNumber, data.bundle, newDeviousPadlockGroups);
       const afterFullBundle = JSON.stringify(ServerAppearanceBundle(Player.Appearance));
       const afterItems = snapshotItemSlots(Player);
       const summary = buildRemoteChangeSummary(beforeItems, afterItems);
@@ -9834,7 +9845,8 @@ One of mods you are using is using an old version of SDK. It will work for now b
             type: "beep",
             message: "remoteControlUpdate",
             data: {
-              bundle: ServerAppearanceBundle(C.Appearance)
+              bundle: ServerAppearanceBundle(C.Appearance),
+              newDeviousPadlockGroups: [...remoteControlNewDeviousPadlockGroups]
             },
             target: C.MemberNumber
           });
@@ -9935,6 +9947,11 @@ One of mods you are using is using an old version of SDK. It will work for now b
             Appearance: Array.isArray(response.data.bundle.Appearance) ? response.data.bundle.Appearance : []
           };
           const C = CharacterLoadOnline(safeBundle, targetNumber);
+          if (response.data.dogsStorage && typeof response.data.dogsStorage === "object") {
+            C.DOGS = response.data.dogsStorage;
+            applyReceivedLockFlags(C, C.DOGS);
+          }
+          remoteControlNewDeviousPadlockGroups.clear();
           remoteControlTargetMemberNumber = targetNumber;
           remoteControlTargetOnlineId = safeBundle.ID;
           setRemoteControlIsInteracting(true);
@@ -10288,6 +10305,11 @@ One of mods you are using is using an old version of SDK. It will work for now b
     "/unlockall",
     "/removelocks"
   ]);
+  function isRemoteControlTargetCharacter(target) {
+    if (!remoteControlIsInteracting || !target) return false;
+    const remoteTargetNum = getRemoteControlTargetMemberNumber();
+    return remoteTargetNum !== null && target.MemberNumber === remoteTargetNum;
+  }
   function runDogsInternalAction(fn) {
     dogsInternalActionDepth++;
     try {
@@ -11415,6 +11437,14 @@ One of mods you are using is using an old version of SDK. It will work for now b
     const target = CurrentCharacter;
     const focusGroup = target?.FocusGroup;
     if (!target || !focusGroup) return;
+    if (isRemoteControlTargetCharacter(target)) {
+      toastsManager.error({
+        title: "Remote Control",
+        message: "Close Remote Control (Back) to save locks \u2014 padlock inspection is only available in the same room.",
+        duration: 4500
+      });
+      return;
+    }
     const groupName = focusGroup.Name;
     isOpeningInspectScreen = true;
     try {
@@ -11964,7 +11994,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
     refreshProtectedItemsCache(Player);
     syncStorage();
   }
-  function applyRemoteControlAppearanceUpdate(senderNumber, bundle) {
+  function applyRemoteControlAppearanceUpdate(senderNumber, bundle, newDeviousPadlockGroups = []) {
     runDogsInternalAction(() => {
       ServerAppearanceLoadFromBundle(
         Player,
@@ -11974,6 +12004,30 @@ One of mods you are using is using an old version of SDK. It will work for now b
       );
       const roomSender = getPlayer(senderNumber) ?? null;
       checkDeviousPadlocks(roomSender, false, senderNumber);
+      let registeredNewLocks = false;
+      if (modStorage.deviousPadlock?.state && !deviousPadlockTriggerCooldown.state && Array.isArray(newDeviousPadlockGroups) && newDeviousPadlockGroups.length > 0) {
+        const uniqueNewGroups = [...new Set(newDeviousPadlockGroups)];
+        for (const groupName of uniqueNewGroups) {
+          const group = AssetGroupGet("Female3DCG", groupName);
+          if (!group || !group.IsItem()) continue;
+          if (modStorage.deviousPadlock?.itemGroups?.[groupName]) continue;
+          if (!canPutDeviousPadlockByMemberNumber(groupName, senderNumber, Player)) continue;
+          const item = InventoryGet(Player, groupName);
+          const lockedBy = item?.Property?.LockedBy;
+          const isBaseLock = !!lockedBy && Object.values(BasePadlock).includes(lockedBy);
+          if (!item || !isBaseLock) continue;
+          item.Property ??= {};
+          item.Property.IsDeviousLock = true;
+          item.Property.HonestLock = HONEST_LOCK_MARKER;
+          item.Property.LockMemberNumber = senderNumber;
+          registerDeviousPadlockInModStorage(groupName, senderNumber);
+          registeredNewLocks = true;
+        }
+      }
+      if (registeredNewLocks) {
+        CharacterRefresh(Player, false);
+        syncStorage();
+      }
       refreshProtectedItemsCache(Player);
       suppressSelfSyncUntil = Date.now() + 2500;
       if (ServerPlayerIsInChatRoom()) {
@@ -12766,6 +12820,11 @@ One of mods you are using is using an old version of SDK. It will work for now b
             unsyncItemGroups([groupName], false);
             syncStorage();
           }
+        } else if (isRemoteControlTargetCharacter(target) && groupName) {
+          unmarkRemoteControlDeviousPadlock(groupName);
+          if (target.DOGS?.deviousPadlock?.itemGroups?.[groupName]) {
+            delete target.DOGS.deviousPadlock.itemGroups[groupName];
+          }
         }
       }
       return next(args);
@@ -12971,6 +13030,20 @@ One of mods you are using is using an old version of SDK. It will work for now b
               const ownerId = Number.isInteger(parsedOwner) ? parsedOwner : Player.MemberNumber;
               registerDeviousPadlockInModStorage(groupName, ownerId);
               syncStorage();
+            } else if (isRemoteControlTargetCharacter(C)) {
+              const parsedOwner = Number(MemberNumber ?? Player.MemberNumber);
+              const ownerId = Number.isInteger(parsedOwner) ? parsedOwner : Player.MemberNumber;
+              markRemoteControlDeviousPadlock(groupName);
+              if (C.DOGS) {
+                C.DOGS.deviousPadlock ??= {};
+                C.DOGS.deviousPadlock.itemGroups ??= {};
+                C.DOGS.deviousPadlock.itemGroups[groupName] = {
+                  item: { name: targetItemAfter.Asset.Name },
+                  owner: ownerId,
+                  lockTag: HONEST_LOCK_MARKER,
+                  lockedAt: (/* @__PURE__ */ new Date()).toISOString()
+                };
+              }
             } else if (C.DOGS) {
               messagesManager.sendPacket("putDeviousPadlock", {
                 groupName,
@@ -13856,7 +13929,8 @@ One of mods you are using is using an old version of SDK. It will work for now b
       items: [
         "Added a compact chat action message when syncing Devious Padlocks, listing all actually modified items (no message is posted if nothing changed).",
         "Added a multi-line Hint field (up to 500 characters) for both Password and PIN padlocks, automatically hidden from the wearer while blind.",
-        "Added an optional Multi-Step Unlock (2FA) toggle requiring BOTH unlock permission and the Password/PIN to unlock (the lock creator remains exempt)."
+        "Added an optional Multi-Step Unlock (2FA) toggle requiring BOTH unlock permission and the Password/PIN to unlock (the lock creator remains exempt).",
+        "You can now place new Devious Padlocks remotely via Remote Control (/connect) if you have permission to lock the target."
       ]
     },
     {
