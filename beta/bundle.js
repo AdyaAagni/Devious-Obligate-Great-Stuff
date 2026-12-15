@@ -9373,6 +9373,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
                       value: this.combinationToLock.value
                     };
                   }
+                  let appliedChanges = true;
                   if (this.target.IsPlayer()) {
                     const localConfig = cloneDeep_default(this.syncingSelectedProfile.padlockSettings);
                     if (!this.syncingSelectedProfile.settings && this.combinationToLock.wasChanged) {
@@ -9385,7 +9386,9 @@ One of mods you are using is using an old version of SDK. It will work for now b
                         };
                       }
                     }
-                    syncPadlockConfigurationWithItemGroups(this.zoneNamesToSync, localConfig);
+                    const changedGroups = syncPadlockConfigurationWithItemGroups(this.zoneNamesToSync, localConfig);
+                    appliedChanges = changedGroups.length > 0;
+                    announceSyncedPadlocks(Player, Player, changedGroups);
                   } else {
                     messagesManager.sendPacket("syncPadlockConfigurations", {
                       groupNames: this.zoneNamesToSync,
@@ -9395,7 +9398,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
                   }
                   this.exit();
                   toastsManager.success({
-                    message: getText("toasts.profile_applied"),
+                    message: appliedChanges ? getText("toasts.profile_applied") : "Selected padlocks already match this configuration",
                     duration: 3e3
                   });
                 }
@@ -9918,7 +9921,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
   ], SyncPadlockMessageDto.prototype, "targetMemberNumber", 2);
 
   // src/constants.ts
-  var MOD_VERSION = "Experimental 1.04";
+  var MOD_VERSION = "Experimental 1.05-beta";
   var MIN_RECOMMENDED_DOGS_VERSION = { major: 1, minor: 2 };
   var GITHUB_REPO_URL = "https://github.com/AdyaAagni/Devious-Obligate-Great-Stuff";
   var KNOWN_CHEAT_COMMANDS = [
@@ -12071,9 +12074,55 @@ One of mods you are using is using an old version of SDK. It will work for now b
     }
     return changed;
   }
+  function normalizeSyncablePadlockConfig(config) {
+    return {
+      baseLock: config?.baseLock ?? "ExclusivePadlock" /* EXCLUSIVE */,
+      minimumRole: config?.minimumRole ?? 0 /* EVERYONE_EXCEPT_WEARER */,
+      memberNumbers: [...new Set(sanitizeMemberNumbers(config?.memberNumbers))].sort((a, b) => a - b),
+      note: config?.note ?? "",
+      preventCheatCommands: Boolean(config?.preventCheatCommands),
+      preventCheatButtons: Boolean(config?.preventCheatButtons),
+      unlockTime: config?.unlockTime?.trim() ?? "",
+      combination: config?.combination?.hash ? { type: config.combination.type, hash: config.combination.hash } : null
+    };
+  }
+  function announceSyncedPadlocks(actor, target, changedGroups) {
+    const uniqueChanged = [...new Set(changedGroups)];
+    if (uniqueChanged.length === 0 || !ServerPlayerIsInChatRoom()) return;
+    const itemNames = uniqueChanged.map((groupName) => {
+      const wornItem = InventoryGet(target, groupName);
+      if (wornItem) return smartGetItemName(wornItem);
+      return getPadlockSettings(target, groupName)?.item?.name ?? groupName;
+    });
+    if (actor.IsPlayer() && target.IsPlayer()) {
+      if (itemNames.length === 1) {
+        messagesManager.sendAction(
+          `${getNickname(Player)} synced devious padlock configuration on <possessive> ${itemNames[0]}`
+        );
+      } else {
+        messagesManager.sendAction(
+          `${getNickname(Player)} synced devious padlock configurations on <possessive> items: ${itemNames.join(", ")}`
+        );
+      }
+      return;
+    }
+    if (itemNames.length === 1) {
+      messagesManager.sendAction(
+        `${getNickname(actor)} synced devious padlock configuration on ${getNickname(target)}'s ${itemNames[0]}`
+      );
+    } else {
+      messagesManager.sendAction(
+        `${getNickname(actor)} synced devious padlock configurations on ${getNickname(target)}'s items: ${itemNames.join(", ")}`
+      );
+    }
+  }
   function syncPadlockConfigurationWithItemGroups(groupNames, config, push = true) {
     const uniqueGroupNames = [...new Set(groupNames)].filter((g) => Boolean(modStorage.deviousPadlock?.itemGroups?.[g]));
-    if (uniqueGroupNames.length === 0) return;
+    if (uniqueGroupNames.length === 0) return [];
+    const beforeByGroup = /* @__PURE__ */ new Map();
+    for (const groupName of uniqueGroupNames) {
+      beforeByGroup.set(groupName, normalizeSyncablePadlockConfig(getPadlockSettings(Player, groupName)));
+    }
     unsyncItemGroups(uniqueGroupNames, false);
     modStorage.deviousPadlock.synced ??= [];
     const sameConfig = modStorage.deviousPadlock.synced.find(({ groupNames: existingGroups, ...rest }) => isEqual_default(rest, config));
@@ -12091,11 +12140,20 @@ One of mods you are using is using an old version of SDK. It will work for now b
         shouldPushChatRoomUpdate = true;
       }
     }
+    const changedGroups = [];
+    for (const groupName of uniqueGroupNames) {
+      const beforeConfig = beforeByGroup.get(groupName);
+      const afterConfig = normalizeSyncablePadlockConfig(getPadlockSettings(Player, groupName));
+      if (!isEqual_default(beforeConfig, afterConfig)) {
+        changedGroups.push(groupName);
+      }
+    }
     if (shouldPushChatRoomUpdate && ServerPlayerIsInChatRoom()) {
       runDogsInternalAction(() => ChatRoomCharacterUpdate(Player));
     }
     refreshProtectedItemsCache(Player);
     if (push) syncStorage();
+    return changedGroups;
   }
   function unsyncItemGroups(groupNames, push = true) {
     if (!modStorage.deviousPadlock.synced) return;
@@ -12322,12 +12380,14 @@ One of mods you are using is using an old version of SDK. It will work for now b
             });
           }
         }
+        const changedGroups = [];
         for (const bucket of groupedByConfig) {
-          syncPadlockConfigurationWithItemGroups(bucket.groups, bucket.config, false);
+          changedGroups.push(...syncPadlockConfigurationWithItemGroups(bucket.groups, bucket.config, false));
         }
         if (groupedByConfig.length > 0) {
           syncStorage();
         }
+        announceSyncedPadlocks(sender, Player, changedGroups);
       }
     );
     messagesManager.onPacket("removePadlock", RemovePadlockMessageDto, async (data, sender) => {
@@ -13547,6 +13607,12 @@ One of mods you are using is using an old version of SDK. It will work for now b
 
   // src/modules/changelog.ts
   var CHANGELOG_ENTRIES = [
+    {
+      title: "Experimental 1.05-beta",
+      items: [
+        "Added a compact chat action message when syncing Devious Padlocks, listing all actually modified items (no message is posted if nothing changed)."
+      ]
+    },
     {
       title: "Experimental 1.04",
       items: [
