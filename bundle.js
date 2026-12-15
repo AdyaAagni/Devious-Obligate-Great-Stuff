@@ -8205,8 +8205,29 @@ One of mods you are using is using an old version of SDK. It will work for now b
     currentSyncConfigName;
     generalKeyDownListener = null;
     syncingClickListener = null;
+    activeTabResizeListener = null;
     memberNumberInputElement = null;
-    canEdit = () => this.itemGroupName === void 0 || canUnlockPadlock(this.itemGroupName, Player, this.target) || this.combinationToUnlock.isCorrect;
+    clearActiveTabResizeListener() {
+      if (this.activeTabResizeListener) {
+        window.removeEventListener("resize", this.activeTabResizeListener);
+        this.activeTabResizeListener = null;
+      }
+    }
+    canEdit = () => {
+      if (this.mode === "edit-sync-config" || this.itemGroupName === void 0) return true;
+      if (canDirectUnlockPadlock(this.itemGroupName, Player, this.target)) return true;
+      if (isMultiStepUnlockActive(this.padlockSettings)) {
+        return canUnlockPadlock(this.itemGroupName, Player, this.target) && this.combinationToUnlock.isCorrect === true;
+      }
+      return this.combinationToUnlock.isCorrect === true;
+    };
+    canRemoveWithCombination = () => {
+      if (!this.combinationToUnlock.isCorrect) return false;
+      if (isMultiStepUnlockActive(this.padlockSettings)) {
+        return canUnlockPadlock(this.itemGroupName, Player, this.target);
+      }
+      return true;
+    };
     // Member Numbers can be edited on ALL Base Locks, but only by the lock owner (or wearer's Owner on OwnerPadlock).
     canEditMemberNumbers = () => this.mode === "edit-sync-config" || Boolean(this.canEdit()) && canManageMemberNumbers(Player, this.target, this.padlockSettings.owner, this.padlockSettings.baseLock);
     commitPendingMemberNumbers() {
@@ -8239,6 +8260,9 @@ One of mods you are using is using an old version of SDK. It will work for now b
         preventCheatCommands: this.padlockSettings.preventCheatCommands,
         preventCheatButtons: this.padlockSettings.preventCheatButtons,
         unlockTime: this.padlockSettings.unlockTime,
+        removeItemOnTimerExpire: Boolean(this.padlockSettings.removeItemOnTimerExpire),
+        combinationHint: this.padlockSettings.combinationHint ?? "",
+        multiStepUnlock: Boolean(this.padlockSettings.multiStepUnlock),
         combinationToUnlock: this.combinationToUnlock.value || void 0,
         combinationToLock: this.combinationToLock.wasChanged ? {
           type: this.combinationToLock.type,
@@ -8270,7 +8294,8 @@ One of mods you are using is using an old version of SDK. It will work for now b
         if (!groupItem) continue;
         if (!group.IsItem()) continue;
         if (!isDeviousLock(groupItem, this.target)) continue;
-        if (!canUnlockPadlock(group.Name, Player, this.target)) continue;
+        const canSyncZone = canDirectUnlockPadlock(group.Name, Player, this.target) || group.Name === this.itemGroupName && this.canEdit();
+        if (!canSyncZone) continue;
         if (this.syncingSelectedProfile?.padlockSettings?.baseLock !== void 0 && !canUseBasePadlock(Player, this.target, this.padlockSettings.owner, this.syncingSelectedProfile.padlockSettings.baseLock)) continue;
         if (this.syncingSelectedProfile?.padlockSettings?.minimumRole !== void 0 && !canSetKeyHolderMinimumRole(Player, this.target, this.syncingSelectedProfile.padlockSettings.minimumRole)) continue;
         const clickedZone = group.Zone.some(
@@ -8298,12 +8323,21 @@ One of mods you are using is using an old version of SDK. It will work for now b
       } else this.combinationToUnlock.value = combinationElement.value;
       this.combinationToUnlock.isCorrect = await hashCombination(this.combinationToUnlock.value) === this.padlockSettings.combination?.hash;
       if (this.combinationToUnlock.isCorrect) {
-        if (Array.isArray(combinationElement)) combinationElement.forEach((e) => e.style.setProperty("border-color", "green", "important"));
-        else combinationElement.style.setProperty("border-color", "green", "important");
-        toastsManager.success({
-          message: getText("toasts.correct_combination"),
-          duration: 3e3
-        });
+        const missingMultiStepPerm = isMultiStepUnlockActive(this.padlockSettings) && !canUnlockPadlock(this.itemGroupName, Player, this.target);
+        const borderColor = missingMultiStepPerm ? "#d97706" : "green";
+        if (Array.isArray(combinationElement)) combinationElement.forEach((e) => e.style.setProperty("border-color", borderColor, "important"));
+        else combinationElement.style.setProperty("border-color", borderColor, "important");
+        if (missingMultiStepPerm) {
+          toastsManager.error({
+            message: "Code is correct, but Multi-Step Unlock also requires unlock permission.",
+            duration: 4e3
+          });
+        } else {
+          toastsManager.success({
+            message: getText("toasts.correct_combination"),
+            duration: 3e3
+          });
+        }
       } else {
         if (Array.isArray(combinationElement)) {
           combinationElement.forEach((e) => {
@@ -8316,7 +8350,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
         }
       }
       document.querySelectorAll("button").forEach((b) => b.textContent === getText("common.save") && b.classList.toggle("zcDisabled", !this.canEdit()));
-      document.querySelectorAll("button").forEach((b) => b.textContent === getText("settings.devious_padlock_editor.remove_padlock") && b.classList.toggle("zcDisabled", !this.combinationToUnlock.isCorrect));
+      document.querySelectorAll("button").forEach((b) => b.textContent === getText("settings.devious_padlock_editor.remove_padlock") && b.classList.toggle("zcDisabled", !this.canRemoveWithCombination()));
     }
     renderMemberNumbersEditor(container) {
       const isLockedDisabled = !this.canEditMemberNumbers();
@@ -8619,6 +8653,9 @@ One of mods you are using is using an old version of SDK. It will work for now b
       this.padlockSettings.preventCheatButtons ??= false;
       this.padlockSettings.baseLock ??= "ExclusivePadlock" /* EXCLUSIVE */;
       this.padlockSettings.note ??= "";
+      this.padlockSettings.combinationHint ??= "";
+      this.padlockSettings.multiStepUnlock ??= false;
+      this.padlockSettings.removeItemOnTimerExpire ??= false;
       this.combinationToUnlock = {
         value: "",
         isCorrect: null
@@ -8742,11 +8779,12 @@ One of mods you are using is using an old version of SDK. It will work for now b
                 width: 800,
                 text: getText("settings.devious_padlock_editor.unlock_by_timer_note")
               });
+              const multiStepActive = isMultiStepUnlockActive(this.padlockSettings);
               this.createText({
                 x: 140,
                 y: 830,
                 width: 800,
-                text: getText("settings.devious_padlock_editor.unlock_by_code_note")
+                text: multiStepActive ? "<b>3.</b> Multi-Step Unlock (2FA) is active: unlocking requires BOTH key permission and the correct code (lock creator is exempt)." : getText("settings.devious_padlock_editor.unlock_by_code_note")
               });
               if (this.mode === "inspect-padlock") {
                 this.createButton({
@@ -8783,21 +8821,19 @@ One of mods you are using is using an old version of SDK. It will work for now b
                 });
               }
               if (this.mode === "inspect-padlock" && typeof this.padlockSettings.combination?.hash === "string") {
-                this.createText({
-                  text: getText("settings.devious_padlock_editor.enter_combination"),
-                  anchor: "top-right",
-                  x: 400,
-                  y: 220,
-                  width: 400
+                const enterCombinationLabel = this.createText({
+                  text: multiStepActive ? `${getText("settings.devious_padlock_editor.enter_combination")} (2FA: Key + Code)` : getText("settings.devious_padlock_editor.enter_combination"),
+                  x: 1050,
+                  y: 195,
+                  width: 750
                 });
                 if (this.padlockSettings.combination.type === "password") {
                   const combination = this.createInput({
-                    anchor: "top-right",
-                    x: 400,
-                    y: 280,
-                    width: 400,
+                    x: 1050,
+                    y: 255,
+                    width: 560,
                     padding: 2,
-                    placeholder: this.padlockSettings.combination.type === "password" ? getText("settings.devious_padlock_editor.password_placeholder") : getText("settings.devious_padlock_editor.pin_placeholder"),
+                    placeholder: getText("settings.devious_padlock_editor.password_placeholder"),
                     value: this.combinationToUnlock.value,
                     onInput: () => this.checkCombination(combination)
                   });
@@ -8805,12 +8841,11 @@ One of mods you are using is using an old version of SDK. It will work for now b
                   this.pincodeCombinationInputs = [];
                   for (let i = 0; i < 6; i++) {
                     const input = this.createInput({
-                      anchor: "top-right",
-                      x: 700 - i * 90,
-                      y: 320,
+                      x: 1050 + i * 85,
+                      y: 255,
                       padding: 1,
-                      width: 60,
-                      height: 80,
+                      width: 65,
+                      height: 75,
                       value: this.combinationToUnlock.value[i] ?? "",
                       onInput: () => {
                         if (input.value === "") return this.pincodeCombinationInputs[i - 1 === -1 ? 0 : i - 1].focus();
@@ -8830,18 +8865,18 @@ One of mods you are using is using an old version of SDK. It will work for now b
                 }
                 this.createButton({
                   text: getText("settings.devious_padlock_editor.remove_padlock"),
-                  anchor: "top-right",
-                  x: 400,
-                  y: 450,
+                  x: 1050,
+                  y: 350,
                   padding: 2,
-                  isDisabled: () => !this.combinationToUnlock.isCorrect,
+                  isDisabled: () => !this.canRemoveWithCombination(),
                   onClick: async () => {
+                    if (!this.canRemoveWithCombination()) return;
                     const confirmation = await dialogsManager.confirm({
                       message: getText("dialogs.confirm_padlock_removing")
                     });
                     if (!confirmation) return;
                     if (this.target.IsPlayer()) {
-                      if (this.combinationToUnlock.isCorrect) {
+                      if (this.canRemoveWithCombination()) {
                         const currentItem = InventoryGet(Player, this.itemGroupName);
                         const itemName = currentItem ? smartGetItemName(currentItem) : this.itemGroupName;
                         delete modStorage.deviousPadlock.itemGroups[this.itemGroupName];
@@ -8864,56 +8899,116 @@ One of mods you are using is using an old version of SDK. It will work for now b
                     }
                   }
                 });
+                if (multiStepActive && !canUnlockPadlock(this.itemGroupName, Player, this.target)) {
+                  this.createText({
+                    text: "Requires unlock permission + code",
+                    x: 1380,
+                    y: 362,
+                    width: 420,
+                    color: "#b45309",
+                    fontSize: 2.8
+                  });
+                }
+                const hintText = (this.padlockSettings.combinationHint ?? "").trim();
+                if (hintText !== "") {
+                  const wearerIsBlind = this.target.IsPlayer() && isPlayerCurrentlyBlind();
+                  const hintContainer = this.createContainer({
+                    x: 1050,
+                    y: 448,
+                    width: 750,
+                    height: 225
+                  });
+                  hintContainer.style.display = "flex";
+                  hintContainer.style.flexDirection = "column";
+                  hintContainer.style.boxSizing = "border-box";
+                  hintContainer.style.background = wearerIsBlind ? "#f3f4f6" : "#ffffff";
+                  hintContainer.style.border = "2px solid #1f2937";
+                  hintContainer.style.borderRadius = "6px";
+                  hintContainer.style.padding = "10px 14px";
+                  hintContainer.style.gap = "6px";
+                  hintContainer.style.overflow = "hidden";
+                  hintContainer.style.fontFamily = CommonGetFontName();
+                  const hintHeader = document.createElement("div");
+                  hintHeader.style.display = "flex";
+                  hintHeader.style.alignItems = "center";
+                  hintHeader.style.justifyContent = "space-between";
+                  hintHeader.style.fontWeight = "bold";
+                  hintHeader.style.fontSize = "0.82em";
+                  hintHeader.style.lineHeight = "1.2";
+                  hintHeader.style.color = "#111827";
+                  hintHeader.textContent = "Hint";
+                  if (wearerIsBlind) {
+                    const blindBadge = document.createElement("span");
+                    blindBadge.textContent = "Hidden while blind";
+                    blindBadge.style.fontSize = "0.85em";
+                    blindBadge.style.color = "#b45309";
+                    blindBadge.style.fontWeight = "bold";
+                    hintHeader.appendChild(blindBadge);
+                  }
+                  const hintBody = document.createElement("div");
+                  hintBody.style.flex = "1";
+                  hintBody.style.minHeight = "0";
+                  hintBody.style.overflowY = "auto";
+                  hintBody.style.whiteSpace = "pre-wrap";
+                  hintBody.style.wordBreak = "break-word";
+                  hintBody.style.fontSize = "1em";
+                  hintBody.style.lineHeight = "1.35";
+                  hintBody.style.padding = "8px 10px";
+                  hintBody.style.border = "1px solid #d1d5db";
+                  hintBody.style.borderRadius = "4px";
+                  hintBody.style.background = wearerIsBlind ? "#e5e7eb" : "#f9fafb";
+                  if (wearerIsBlind) {
+                    hintBody.style.color = "#6b7280";
+                    hintBody.style.fontStyle = "italic";
+                    hintBody.textContent = "You are blind and cannot read the hint right now.";
+                  } else {
+                    hintBody.style.color = "#111827";
+                    hintBody.textContent = hintText;
+                  }
+                  hintContainer.appendChild(hintHeader);
+                  hintContainer.appendChild(hintBody);
+                  const syncHintFontSize = () => {
+                    const matchedSize = enterCombinationLabel.style.fontSize || window.getComputedStyle(enterCombinationLabel).fontSize || "min(3.4vh, 1.7vw)";
+                    hintContainer.style.fontSize = matchedSize;
+                  };
+                  syncHintFontSize();
+                  window.requestAnimationFrame(syncHintFontSize);
+                  this.clearActiveTabResizeListener();
+                  this.activeTabResizeListener = () => window.requestAnimationFrame(syncHintFontSize);
+                  window.addEventListener("resize", this.activeTabResizeListener);
+                }
               }
               if (this.padlockSettings.unlockTime) {
+                const autoRemoveNote = this.padlockSettings.removeItemOnTimerExpire ? " (auto-removes item)" : "";
                 this.createText({
-                  text: `${getText("settings.devious_padlock_editor.timer_expires_at")} ${new Date(this.padlockSettings.unlockTime).toUTCString()}`,
-                  x: 1200,
-                  y: 600,
-                  width: 650
+                  text: `${getText("settings.devious_padlock_editor.timer_expires_at")} ${new Date(this.padlockSettings.unlockTime).toUTCString()}${autoRemoveNote}`,
+                  x: 1050,
+                  y: 695,
+                  width: 750
                 });
               }
             },
             unload: () => {
               if (this.generalKeyDownListener) window.removeEventListener("keydown", this.generalKeyDownListener);
+              this.clearActiveTabResizeListener();
             }
           },
           {
             name: getText("settings.devious_padlock_editor.tabs.locking"),
-            run: () => {
-              this.drawPolylineArrow({
-                points: [
-                  { x: 1500, y: 540 },
-                  { x: 800, y: 540 }
-                ]
-              });
-              this.drawPolylineArrow({
-                points: [
-                  { x: 1700, y: 500 },
-                  { x: 1700, y: 430 }
-                ]
-              });
-              this.drawPolylineArrow({
-                points: [
-                  { x: 950, y: 900 },
-                  { x: 800, y: 900 }
-                ]
-              });
-            },
             load: () => {
               this.createText({
                 text: getText("settings.devious_padlock_editor.combination"),
                 width: 850,
                 x: 100,
-                y: 220,
+                y: 195,
                 withBackground: true,
                 padding: 2
               });
               const combinationTypeBtn = this.createButton({
                 text: `${getText("settings.devious_padlock_editor.type_label")} ${this.combinationToLock.type === "password" ? getText("settings.devious_padlock_editor.password_placeholder") : getText("settings.devious_padlock_editor.pin_placeholder")}`,
-                width: 850,
+                width: 580,
                 x: 100,
-                y: 325,
+                y: 265,
                 padding: 2,
                 isDisabled: () => !this.canEdit(),
                 onClick: () => {
@@ -8926,7 +9021,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
               const combination = this.createInput({
                 placeholder: getText("settings.devious_padlock_editor.combination_placeholder"),
                 x: 100,
-                y: 435,
+                y: 345,
                 width: 850,
                 padding: 2,
                 value: this.combinationToLock.value,
@@ -8941,10 +9036,55 @@ One of mods you are using is using an old version of SDK. It will work for now b
               });
               combination.setAttribute("maxlength", this.combinationToLock.type === "password" ? "25" : "6");
               combination.setAttribute("minlength", this.combinationToLock.type === "password" ? "1" : "6");
+              const multiStepCheckboxEl = this.createCheckbox({
+                text: "Multi-step unlock (key + code; creator exempt)",
+                x: 100,
+                y: 432,
+                width: 850,
+                isChecked: Boolean(this.padlockSettings.multiStepUnlock),
+                isDisabled: () => !this.canEdit(),
+                onChange: () => {
+                  this.padlockSettings.multiStepUnlock = !this.padlockSettings.multiStepUnlock;
+                }
+              });
+              const hintLabel = this.createText({
+                text: `Hint for Password / PIN (optional, max ${MAX_COMBINATION_HINT_LENGTH} chars):`,
+                x: 100,
+                y: 500,
+                width: 850,
+                fontSize: 2.8
+              });
+              const hintInput = this.createInput({
+                x: 100,
+                y: 544,
+                width: 850,
+                height: 162,
+                textArea: true,
+                value: this.padlockSettings.combinationHint ?? "",
+                placeholder: "Optional hint or riddle for Password / PIN (hidden from wearer while blind)...",
+                isDisabled: () => !this.canEdit(),
+                onInput: () => {
+                  if (hintInput.value.length > MAX_COMBINATION_HINT_LENGTH) {
+                    hintInput.value = hintInput.value.slice(0, MAX_COMBINATION_HINT_LENGTH);
+                  }
+                  this.padlockSettings.combinationHint = hintInput.value;
+                },
+                onChange: () => {
+                  this.padlockSettings.combinationHint = hintInput.value.slice(0, MAX_COMBINATION_HINT_LENGTH);
+                }
+              });
+              hintInput.setAttribute("maxlength", String(MAX_COMBINATION_HINT_LENGTH));
+              hintInput.style.resize = "none";
+              hintInput.style.overflowY = "auto";
+              const stopHintKeys = (e) => e.stopPropagation();
+              hintInput.addEventListener("keydown", stopHintKeys);
+              hintInput.addEventListener("keypress", stopHintKeys);
+              hintInput.addEventListener("keyup", stopHintKeys);
               this.createButton({
                 text: getText("common.reset"),
-                x: 100,
-                y: 540,
+                x: 700,
+                y: 265,
+                width: 250,
                 padding: 2,
                 isDisabled: () => !this.canEdit(),
                 onClick: () => {
@@ -8955,16 +9095,56 @@ One of mods you are using is using an old version of SDK. It will work for now b
                   this.combinationToLock.value = "";
                   this.combinationToLock.wasChanged = true;
                   combination.value = "";
+                  this.padlockSettings.combinationHint = "";
+                  hintInput.value = "";
+                  this.padlockSettings.multiStepUnlock = false;
+                  const checkboxInput = multiStepCheckboxEl?.querySelector("input[type='checkbox']");
+                  if (checkboxInput) checkboxInput.checked = false;
                 }
               });
               this.createText({
                 text: getText("settings.devious_padlock_editor.unlock_time"),
                 x: 1050,
-                y: 220,
+                y: 195,
                 width: 850,
                 withBackground: true,
                 padding: 2
               });
+              const removeItemOnTimerCheckboxEl = this.createCheckbox({
+                text: "Remove item when timer expires",
+                x: 1350,
+                y: 199,
+                width: 540,
+                isChecked: Boolean(this.padlockSettings.removeItemOnTimerExpire),
+                isDisabled: () => !this.canEdit(),
+                onChange: () => {
+                  this.padlockSettings.removeItemOnTimerExpire = !this.padlockSettings.removeItemOnTimerExpire;
+                }
+              });
+              if (removeItemOnTimerCheckboxEl) {
+                removeItemOnTimerCheckboxEl.style.zIndex = "2";
+              }
+              const applyCompactCheckboxStyle = (checkboxEl, fontSize) => {
+                if (!checkboxEl) return;
+                checkboxEl.style.fontSize = fontSize;
+                checkboxEl.style.alignItems = "center";
+                checkboxEl.querySelectorAll("span, p, label, div").forEach((el) => {
+                  el.style.fontSize = fontSize;
+                  el.style.lineHeight = "1.2";
+                });
+              };
+              const syncLockingTabFontSizes = () => {
+                const compactSize = hintLabel.style.fontSize || window.getComputedStyle(hintLabel).fontSize || "min(2.4vh, 1.2vw)";
+                applyCompactCheckboxStyle(multiStepCheckboxEl, compactSize);
+                applyCompactCheckboxStyle(removeItemOnTimerCheckboxEl, compactSize);
+                hintInput.style.fontSize = compactSize;
+                hintInput.style.lineHeight = "1.35";
+              };
+              syncLockingTabFontSizes();
+              window.requestAnimationFrame(syncLockingTabFontSizes);
+              this.clearActiveTabResizeListener();
+              this.activeTabResizeListener = () => window.requestAnimationFrame(syncLockingTabFontSizes);
+              window.addEventListener("resize", this.activeTabResizeListener);
               let unlockTimeValue = "";
               if (this.padlockSettings.unlockTime) {
                 const utcUnlockTime = new Date(this.padlockSettings.unlockTime);
@@ -8973,8 +9153,8 @@ One of mods you are using is using an old version of SDK. It will work for now b
               }
               const unlockTime = this.createInput({
                 x: 1050,
-                y: 325,
-                width: 850,
+                y: 265,
+                width: 580,
                 padding: 2,
                 placeholder: getText("settings.devious_padlock_editor.time_placeholder"),
                 value: unlockTimeValue,
@@ -8986,8 +9166,9 @@ One of mods you are using is using an old version of SDK. It will work for now b
               unlockTime.setAttribute("type", "datetime-local");
               this.createButton({
                 text: getText("common.reset"),
-                x: 1050,
-                y: 430,
+                x: 1650,
+                y: 265,
+                width: 250,
                 padding: 2,
                 isDisabled: () => !this.canEdit(),
                 onClick: () => {
@@ -8997,19 +9178,22 @@ One of mods you are using is using an old version of SDK. It will work for now b
                   });
                   this.padlockSettings.unlockTime = "";
                   unlockTime.value = "";
+                  this.padlockSettings.removeItemOnTimerExpire = false;
+                  const timerRemoveCheckboxInput = removeItemOnTimerCheckboxEl?.querySelector("input[type='checkbox']");
+                  if (timerRemoveCheckboxInput) timerRemoveCheckboxInput.checked = false;
                 }
               });
               this.createText({
                 text: getText("settings.devious_padlock_editor.base_lock"),
                 x: 100,
-                y: 660,
+                y: 730,
                 width: 850,
                 withBackground: true,
                 padding: 2
               });
               this.createBackNextButton({
                 x: 100,
-                y: 780,
+                y: 805,
                 width: 850,
                 height: 80,
                 currentIndex: Object.values(BasePadlock).indexOf(this.padlockSettings.baseLock),
@@ -9024,26 +9208,28 @@ One of mods you are using is using an old version of SDK. It will work for now b
                 }
               });
               this.createText({
-                text: getText("settings.devious_padlock_editor.additional_unlock_methods"),
-                x: 80,
-                y: 210,
-                width: 400,
-                height: 265,
-                anchor: "bottom-right",
+                text: "In addition to the key, the padlock can be unlocked by timer or code. With Multi-Step Unlock enabled, keyholders (except the lock creator) must also enter the code to unlock, and unauthorized users cannot unlock with the code alone.",
+                x: 1050,
+                y: 365,
+                width: 850,
+                height: 175,
+                fontSize: 3,
                 withBackground: true,
                 padding: 2
               });
               this.createText({
                 text: getText("settings.devious_padlock_editor.base_lock_description"),
-                x: 510,
-                y: 75,
-                width: 510,
-                height: 350,
+                x: 1050,
+                y: 565,
+                width: 850,
+                height: 225,
                 fontSize: 3,
-                anchor: "bottom-right",
                 withBackground: true,
                 padding: 2
               });
+            },
+            unload: () => {
+              this.clearActiveTabResizeListener();
             }
           },
           {
@@ -9181,7 +9367,8 @@ One of mods you are using is using an old version of SDK. It will work for now b
                 if (!isDeviousLock(groupItem, this.target)) continue;
                 let borderColor;
                 let fillColor;
-                if (canUnlockPadlock(group.Name, Player, this.target) && (this.syncingSelectedProfile.padlockSettings.baseLock === void 0 || canUseBasePadlock(Player, this.target, this.padlockSettings.owner, this.syncingSelectedProfile.padlockSettings.baseLock)) && (this.syncingSelectedProfile.padlockSettings.minimumRole === void 0 || canSetKeyHolderMinimumRole(Player, this.target, this.syncingSelectedProfile.padlockSettings.minimumRole))) {
+                const canSyncZone = canDirectUnlockPadlock(group.Name, Player, this.target) || group.Name === this.itemGroupName && this.canEdit();
+                if (canSyncZone && (this.syncingSelectedProfile.padlockSettings.baseLock === void 0 || canUseBasePadlock(Player, this.target, this.padlockSettings.owner, this.syncingSelectedProfile.padlockSettings.baseLock)) && (this.syncingSelectedProfile.padlockSettings.minimumRole === void 0 || canSetKeyHolderMinimumRole(Player, this.target, this.syncingSelectedProfile.padlockSettings.minimumRole))) {
                   if (this.zoneNamesToSync.includes(group.Name)) {
                     borderColor = "#00C9D5" /* TO_SYNC */;
                     fillColor = "#a2faff3f" /* TO_SYNC */;
@@ -9360,7 +9547,11 @@ One of mods you are using is using an old version of SDK. It will work for now b
                     note: restSync.note,
                     preventCheatCommands: restSync.preventCheatCommands,
                     preventCheatButtons: restSync.preventCheatButtons,
-                    unlockTime: restSync.unlockTime
+                    unlockTime: restSync.unlockTime,
+                    removeItemOnTimerExpire: restSync.removeItemOnTimerExpire,
+                    combinationHint: restSync.combinationHint,
+                    multiStepUnlock: restSync.multiStepUnlock,
+                    combinationToUnlock: this.combinationToUnlock.value || void 0
                   };
                   if (this.syncingSelectedProfile.settings?.combination) {
                     config.combinationToLock = {
@@ -9373,6 +9564,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
                       value: this.combinationToLock.value
                     };
                   }
+                  let appliedChanges = true;
                   if (this.target.IsPlayer()) {
                     const localConfig = cloneDeep_default(this.syncingSelectedProfile.padlockSettings);
                     if (!this.syncingSelectedProfile.settings && this.combinationToLock.wasChanged) {
@@ -9385,7 +9577,9 @@ One of mods you are using is using an old version of SDK. It will work for now b
                         };
                       }
                     }
-                    syncPadlockConfigurationWithItemGroups(this.zoneNamesToSync, localConfig);
+                    const changedGroups = syncPadlockConfigurationWithItemGroups(this.zoneNamesToSync, localConfig);
+                    appliedChanges = changedGroups.length > 0;
+                    announceSyncedPadlocks(Player, Player, changedGroups);
                   } else {
                     messagesManager.sendPacket("syncPadlockConfigurations", {
                       groupNames: this.zoneNamesToSync,
@@ -9395,7 +9589,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
                   }
                   this.exit();
                   toastsManager.success({
-                    message: getText("toasts.profile_applied"),
+                    message: appliedChanges ? getText("toasts.profile_applied") : "Selected padlocks already match this configuration",
                     duration: 3e3
                   });
                 }
@@ -9419,6 +9613,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
       });
     }
     onExit() {
+      this.clearActiveTabResizeListener();
       if (this.mode === "inspect-padlock") {
         if (ChatRoomData !== null) CommonSetScreen("Online", "ChatRoom");
         else CommonSetScreen("Room", "MainHall");
@@ -9430,11 +9625,20 @@ One of mods you are using is using an old version of SDK. It will work for now b
   var remoteControlIsInteracting = false;
   var remoteControlTargetMemberNumber = null;
   var remoteControlTargetOnlineId = null;
+  var remoteControlNewDeviousPadlockGroups = /* @__PURE__ */ new Set();
+  var getRemoteControlTargetMemberNumber = () => remoteControlTargetMemberNumber;
+  var markRemoteControlDeviousPadlock = (groupName) => {
+    remoteControlNewDeviousPadlockGroups.add(groupName);
+  };
+  var unmarkRemoteControlDeviousPadlock = (groupName) => {
+    remoteControlNewDeviousPadlockGroups.delete(groupName);
+  };
   var setRemoteControlIsInteracting = (value) => {
     remoteControlIsInteracting = value;
     if (!value) {
       remoteControlTargetMemberNumber = null;
       remoteControlTargetOnlineId = null;
+      remoteControlNewDeviousPadlockGroups.clear();
     }
   };
   var remoteControlControllers = [];
@@ -9564,7 +9768,8 @@ One of mods you are using is using an old version of SDK. It will work for now b
           Title: Player.Title,
           WhiteList: Player.WhiteList.includes(senderNumber) ? [senderNumber] : [],
           Appearance: ServerAppearanceBundle(Player.Appearance)
-        }
+        },
+        dogsStorage: buildPublicSyncStorage()
       };
     });
     messagesManager.onRequest("remoteControlUpdate", (data, sender, senderName) => {
@@ -9576,7 +9781,8 @@ One of mods you are using is using an old version of SDK. It will work for now b
       }
       const beforeFullBundle = JSON.stringify(ServerAppearanceBundle(Player.Appearance));
       const beforeItems = snapshotItemSlots(Player);
-      applyRemoteControlAppearanceUpdate(senderNumber, data.bundle);
+      const newDeviousPadlockGroups = Array.isArray(data.newDeviousPadlockGroups) ? data.newDeviousPadlockGroups.filter((g) => typeof g === "string") : [];
+      applyRemoteControlAppearanceUpdate(senderNumber, data.bundle, newDeviousPadlockGroups);
       const afterFullBundle = JSON.stringify(ServerAppearanceBundle(Player.Appearance));
       const afterItems = snapshotItemSlots(Player);
       const summary = buildRemoteChangeSummary(beforeItems, afterItems);
@@ -9663,7 +9869,8 @@ One of mods you are using is using an old version of SDK. It will work for now b
             type: "beep",
             message: "remoteControlUpdate",
             data: {
-              bundle: ServerAppearanceBundle(C.Appearance)
+              bundle: ServerAppearanceBundle(C.Appearance),
+              newDeviousPadlockGroups: [...remoteControlNewDeviousPadlockGroups]
             },
             target: C.MemberNumber
           });
@@ -9764,6 +9971,11 @@ One of mods you are using is using an old version of SDK. It will work for now b
             Appearance: Array.isArray(response.data.bundle.Appearance) ? response.data.bundle.Appearance : []
           };
           const C = CharacterLoadOnline(safeBundle, targetNumber);
+          if (response.data.dogsStorage && typeof response.data.dogsStorage === "object") {
+            C.DOGS = response.data.dogsStorage;
+            applyReceivedLockFlags(C, C.DOGS);
+          }
+          remoteControlNewDeviousPadlockGroups.clear();
           remoteControlTargetMemberNumber = targetNumber;
           remoteControlTargetOnlineId = safeBundle.ID;
           setRemoteControlIsInteracting(true);
@@ -9918,7 +10130,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
   ], SyncPadlockMessageDto.prototype, "targetMemberNumber", 2);
 
   // src/constants.ts
-  var MOD_VERSION = "Experimental 1.04";
+  var MOD_VERSION = "Experimental 1.05";
   var MIN_RECOMMENDED_DOGS_VERSION = { major: 1, minor: 2 };
   var GITHUB_REPO_URL = "https://github.com/AdyaAagni/Devious-Obligate-Great-Stuff";
   var KNOWN_CHEAT_COMMANDS = [
@@ -10030,6 +10242,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
 
   // src/modules/deviousPadlock.ts
   var HONEST_LOCK_MARKER = "Honest Lock";
+  var MAX_COMBINATION_HINT_LENGTH = 500;
   var deviousPadlock = {
     Effect: [],
     Extended: true,
@@ -10116,6 +10329,11 @@ One of mods you are using is using an old version of SDK. It will work for now b
     "/unlockall",
     "/removelocks"
   ]);
+  function isRemoteControlTargetCharacter(target) {
+    if (!remoteControlIsInteracting || !target) return false;
+    const remoteTargetNum = getRemoteControlTargetMemberNumber();
+    return remoteTargetNum !== null && target.MemberNumber === remoteTargetNum;
+  }
   function runDogsInternalAction(fn) {
     dogsInternalActionDepth++;
     try {
@@ -10377,7 +10595,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
       return false;
     }
     if (item.Asset?.IsLock) {
-      return canUnlockPadlock(groupName, Player, target);
+      return canDirectUnlockPadlock(groupName, Player, target);
     }
     return hasKeyToPadlock(groupName, Player, target);
   }
@@ -10406,7 +10624,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
     }
     const settings = getPadlockSettings(target, groupName);
     if (!settings?.preventCheatButtons) return false;
-    return !canUnlockPadlock(groupName, Player, target);
+    return !canDirectUnlockPadlock(groupName, Player, target);
   }
   function isGroupProtectedFromCheatCommands(groupName, target = Player) {
     if (!groupName || !target) return false;
@@ -10420,7 +10638,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
     const settings = getPadlockSettings(target, groupName);
     if (!settings?.preventCheatCommands) return false;
     if (target.IsPlayer()) return true;
-    return !canUnlockPadlock(groupName, Player, target);
+    return !canDirectUnlockPadlock(groupName, Player, target);
   }
   function isGroupProtectedNow(groupName, target = Player) {
     if (isGroupProtectedFromCheatButtons(groupName, target)) return true;
@@ -10642,7 +10860,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
     if (!remoteGroups) return false;
     for (const rawGroup of Object.keys(remoteGroups)) {
       const groupName = rawGroup;
-      if (getPadlockSettings(target, groupName)?.preventCheatCommands && !canUnlockPadlock(groupName, actor, target)) {
+      if (getPadlockSettings(target, groupName)?.preventCheatCommands && !canDirectUnlockPadlock(groupName, actor, target)) {
         return true;
       }
     }
@@ -11243,6 +11461,14 @@ One of mods you are using is using an old version of SDK. It will work for now b
     const target = CurrentCharacter;
     const focusGroup = target?.FocusGroup;
     if (!target || !focusGroup) return;
+    if (isRemoteControlTargetCharacter(target)) {
+      toastsManager.error({
+        title: "Remote Control",
+        message: "Close Remote Control (Back) to save locks \u2014 padlock inspection is only available in the same room.",
+        duration: 4500
+      });
+      return;
+    }
     const groupName = focusGroup.Name;
     isOpeningInspectScreen = true;
     try {
@@ -11488,6 +11714,34 @@ One of mods you are using is using an old version of SDK. It will work for now b
     if (minimumRole === 3 /* OWNER */) return target2.IsOwnedByCharacter(target1);
     return false;
   }
+  function isMultiStepUnlockActive(settings) {
+    return Boolean(settings?.multiStepUnlock && typeof settings.combination?.hash === "string");
+  }
+  function sanitizeCombinationHint(value) {
+    if (typeof value !== "string") return "";
+    return value.replace(/\r\n/g, "\n").trim().slice(0, MAX_COMBINATION_HINT_LENGTH);
+  }
+  function isPlayerCurrentlyBlind() {
+    try {
+      if (typeof Player?.IsBlind === "function" && Player.IsBlind()) {
+        return true;
+      }
+      if (typeof Player?.GetBlindLevel === "function" && Player.GetBlindLevel() >= 2) {
+        return true;
+      }
+    } catch {
+    }
+    return false;
+  }
+  function canDirectUnlockPadlock(groupName, target1, target2) {
+    if (!canUnlockPadlock(groupName, target1, target2)) return false;
+    const settings = getPadlockSettings(target2, groupName);
+    if (!settings) return false;
+    if (isMultiStepUnlockActive(settings) && target1.MemberNumber !== settings.owner) {
+      return false;
+    }
+    return true;
+  }
   function hasKeyToPadlockByMemberNumber(groupName, actorMemberNumber, target = Player) {
     if (!Number.isInteger(actorMemberNumber)) return false;
     const roomActor = actorMemberNumber === Player.MemberNumber ? Player : getPlayer(actorMemberNumber);
@@ -11541,6 +11795,15 @@ One of mods you are using is using an old version of SDK. It will work for now b
     if (minimumRole === 2 /* LOVER */) return isLover || isOwner;
     if (minimumRole === 3 /* OWNER */) return isOwner;
     return false;
+  }
+  function canDirectUnlockPadlockByMemberNumber(groupName, actorMemberNumber, target = Player) {
+    if (!canUnlockPadlockByMemberNumber(groupName, actorMemberNumber, target)) return false;
+    const settings = getPadlockSettings(target, groupName);
+    if (!settings) return false;
+    if (isMultiStepUnlockActive(settings) && actorMemberNumber !== settings.owner) {
+      return false;
+    }
+    return true;
   }
   function canPutDeviousPadlockByMemberNumber(groupName, actorMemberNumber, target = Player) {
     if (!Number.isInteger(actorMemberNumber)) return false;
@@ -11611,10 +11874,16 @@ One of mods you are using is using an old version of SDK. It will work for now b
   async function validatePadlockSettingsUpdate(from, settings, padlockGroupName) {
     const currentPadlockSettings = getPadlockSettings(Player, padlockGroupName);
     if (!modStorage.deviousPadlock?.itemGroups?.[padlockGroupName] || !currentPadlockSettings) return { valid: false };
-    if (typeof currentPadlockSettings.combination?.hash === "string" && typeof settings.combinationToUnlock === "string") {
-      if (!canUnlockPadlock(padlockGroupName, from, Player) && await hashCombination(settings.combinationToUnlock) !== currentPadlockSettings.combination.hash) return { valid: false };
-    } else {
-      if (!canUnlockPadlock(padlockGroupName, from, Player)) return { valid: false };
+    const hasDirectAccess = canDirectUnlockPadlock(padlockGroupName, from, Player);
+    if (!hasDirectAccess) {
+      const hasValidCombination = typeof currentPadlockSettings.combination?.hash === "string" && typeof settings.combinationToUnlock === "string" && await hashCombination(settings.combinationToUnlock) === currentPadlockSettings.combination.hash;
+      if (isMultiStepUnlockActive(currentPadlockSettings)) {
+        if (!canUnlockPadlock(padlockGroupName, from, Player) || !hasValidCombination) {
+          return { valid: false };
+        }
+      } else if (!hasValidCombination) {
+        return { valid: false };
+      }
     }
     const data = {};
     if (settings.combinationToLock !== void 0) {
@@ -11623,11 +11892,20 @@ One of mods you are using is using an old version of SDK. It will work for now b
         data.combinationToLock = settings.combinationToLock;
       }
     }
+    if (settings.combinationHint !== void 0) {
+      data.combinationHint = sanitizeCombinationHint(settings.combinationHint);
+    }
+    if (settings.multiStepUnlock !== void 0) {
+      data.multiStepUnlock = Boolean(settings.multiStepUnlock);
+    }
     if (settings.minimumRole !== void 0 && canSetKeyHolderMinimumRole(from, Player, settings.minimumRole)) {
       data.minimumRole = settings.minimumRole;
     }
     if (settings.unlockTime !== void 0) {
       data.unlockTime = settings.unlockTime.trim();
+    }
+    if (settings.removeItemOnTimerExpire !== void 0) {
+      data.removeItemOnTimerExpire = Boolean(settings.removeItemOnTimerExpire);
     }
     const padlockOwner = modStorage.deviousPadlock.itemGroups[padlockGroupName].owner;
     if (settings.baseLock !== void 0 && canUseBasePadlock(from, Player, padlockOwner, settings.baseLock) && isValidBaseLockForOwner(Player, padlockOwner, settings.baseLock)) {
@@ -11662,29 +11940,60 @@ One of mods you are using is using an old version of SDK. It will work for now b
     if (validated.unlockTime !== void 0 && validated.unlockTime !== "") {
       syncConfig.unlockTime = validated.unlockTime;
     }
+    if (validated.removeItemOnTimerExpire) {
+      syncConfig.removeItemOnTimerExpire = true;
+    }
     if (validated.combinationToLock !== void 0 && validated.combinationToLock.value.trim() !== "") {
       syncConfig.combination = {
         type: validated.combinationToLock.type,
         hash: await hashCombination(validated.combinationToLock.value)
       };
     }
+    if (validated.combinationHint !== void 0 && validated.combinationHint !== "") {
+      syncConfig.combinationHint = validated.combinationHint;
+    }
+    if (validated.multiStepUnlock) {
+      syncConfig.multiStepUnlock = true;
+    }
     return syncConfig;
   }
   async function changePadlockSettings(groupName, config) {
     if (!modStorage.deviousPadlock.itemGroups?.[groupName]) return;
     if (config.unlockTime !== void 0) {
-      if (config.unlockTime === "") delete modStorage.deviousPadlock.itemGroups[groupName].unlockTime;
-      else modStorage.deviousPadlock.itemGroups[groupName].unlockTime = config.unlockTime;
+      if (config.unlockTime === "") {
+        delete modStorage.deviousPadlock.itemGroups[groupName].unlockTime;
+        if (config.removeItemOnTimerExpire === void 0) {
+          delete modStorage.deviousPadlock.itemGroups[groupName].removeItemOnTimerExpire;
+        }
+      } else {
+        modStorage.deviousPadlock.itemGroups[groupName].unlockTime = config.unlockTime;
+      }
+    }
+    if (config.removeItemOnTimerExpire !== void 0) {
+      if (config.removeItemOnTimerExpire) modStorage.deviousPadlock.itemGroups[groupName].removeItemOnTimerExpire = true;
+      else delete modStorage.deviousPadlock.itemGroups[groupName].removeItemOnTimerExpire;
     }
     if (config.combinationToLock !== void 0) {
       if (config.combinationToLock.value.trim() === "") {
         delete modStorage.deviousPadlock.itemGroups[groupName].combination;
+        if (config.multiStepUnlock === void 0) {
+          delete modStorage.deviousPadlock.itemGroups[groupName].multiStepUnlock;
+        }
       } else {
         modStorage.deviousPadlock.itemGroups[groupName].combination = {
           type: config.combinationToLock.type,
           hash: await hashCombination(config.combinationToLock.value)
         };
       }
+    }
+    if (config.combinationHint !== void 0) {
+      const sanitizedHint = sanitizeCombinationHint(config.combinationHint);
+      if (sanitizedHint === "") delete modStorage.deviousPadlock.itemGroups[groupName].combinationHint;
+      else modStorage.deviousPadlock.itemGroups[groupName].combinationHint = sanitizedHint;
+    }
+    if (config.multiStepUnlock !== void 0) {
+      if (config.multiStepUnlock) modStorage.deviousPadlock.itemGroups[groupName].multiStepUnlock = true;
+      else delete modStorage.deviousPadlock.itemGroups[groupName].multiStepUnlock;
     }
     if (config.baseLock !== void 0) {
       const item = InventoryGet(Player, groupName);
@@ -11725,7 +12034,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
     refreshProtectedItemsCache(Player);
     syncStorage();
   }
-  function applyRemoteControlAppearanceUpdate(senderNumber, bundle) {
+  function applyRemoteControlAppearanceUpdate(senderNumber, bundle, newDeviousPadlockGroups = []) {
     runDogsInternalAction(() => {
       ServerAppearanceLoadFromBundle(
         Player,
@@ -11735,6 +12044,30 @@ One of mods you are using is using an old version of SDK. It will work for now b
       );
       const roomSender = getPlayer(senderNumber) ?? null;
       checkDeviousPadlocks(roomSender, false, senderNumber);
+      let registeredNewLocks = false;
+      if (modStorage.deviousPadlock?.state && !deviousPadlockTriggerCooldown.state && Array.isArray(newDeviousPadlockGroups) && newDeviousPadlockGroups.length > 0) {
+        const uniqueNewGroups = [...new Set(newDeviousPadlockGroups)];
+        for (const groupName of uniqueNewGroups) {
+          const group = AssetGroupGet("Female3DCG", groupName);
+          if (!group || !group.IsItem()) continue;
+          if (modStorage.deviousPadlock?.itemGroups?.[groupName]) continue;
+          if (!canPutDeviousPadlockByMemberNumber(groupName, senderNumber, Player)) continue;
+          const item = InventoryGet(Player, groupName);
+          const lockedBy = item?.Property?.LockedBy;
+          const isBaseLock = !!lockedBy && Object.values(BasePadlock).includes(lockedBy);
+          if (!item || !isBaseLock) continue;
+          item.Property ??= {};
+          item.Property.IsDeviousLock = true;
+          item.Property.HonestLock = HONEST_LOCK_MARKER;
+          item.Property.LockMemberNumber = senderNumber;
+          registerDeviousPadlockInModStorage(groupName, senderNumber);
+          registeredNewLocks = true;
+        }
+      }
+      if (registeredNewLocks) {
+        CharacterRefresh(Player, false);
+        syncStorage();
+      }
       refreshProtectedItemsCache(Player);
       suppressSelfSyncUntil = Date.now() + 2500;
       if (ServerPlayerIsInChatRoom()) {
@@ -11827,7 +12160,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
           );
           if (!nameSame || !colorSame || !craftSame || !propsSame || !padlockSame) {
             const actorCanEdit = sourceCharacter !== null ? hasKeyToPadlock(groupName, sourceCharacter, Player) : typeof sourceMemberNumber === "number" && hasKeyToPadlockByMemberNumber(groupName, sourceMemberNumber, Player);
-            const actorCanUnlock = sourceCharacter !== null ? canUnlockPadlock(groupName, sourceCharacter, Player) : typeof sourceMemberNumber === "number" && canUnlockPadlockByMemberNumber(groupName, sourceMemberNumber, Player);
+            const actorCanUnlock = sourceCharacter !== null ? canDirectUnlockPadlock(groupName, sourceCharacter, Player) : typeof sourceMemberNumber === "number" && canDirectUnlockPadlockByMemberNumber(groupName, sourceMemberNumber, Player);
             const allowKeyholderChange = !padlockSame ? actorCanUnlock && !forceRestore : actorCanEdit;
             if (allowKeyholderChange) {
               if (!padlockSame) {
@@ -11989,20 +12322,37 @@ One of mods you are using is using an old version of SDK. It will work for now b
     let didUnlock = false;
     for (const _groupName in modStorage.deviousPadlock.itemGroups ?? {}) {
       const groupName = _groupName;
-      const unlockTime = getPadlockSettings(Player, groupName)?.unlockTime;
+      const settings = getPadlockSettings(Player, groupName);
+      const unlockTime = settings?.unlockTime;
       const item = InventoryGet(Player, groupName);
       if (!item) continue;
       if (unlockTime && new Date(unlockTime) < /* @__PURE__ */ new Date()) {
         const itemName = smartGetItemName(item);
-        messagesManager.sendAction(`The devious padlock opens on ${getNickname(Player)}'s ${itemName} with loud click`);
+        const shouldRemoveItem = Boolean(settings?.removeItemOnTimerExpire) && !(groupName === "ItemNeck" && item.Asset?.Name === "SlaveCollar" && Player.Ownership?.Stage === 1);
         delete modStorage.deviousPadlock.itemGroups[groupName];
         unsyncItemGroups([groupName], false);
         missingProtectedLockSince.delete(groupName);
-        runDogsInternalAction(() => InventoryUnlock(Player, groupName));
+        runDogsInternalAction(() => {
+          if (item.Property) {
+            delete item.Property.IsDeviousLock;
+            delete item.Property.HonestLock;
+          }
+          InventoryUnlock(Player, groupName);
+          if (shouldRemoveItem) {
+            InventoryRemove(Player, groupName);
+          }
+        });
+        if (shouldRemoveItem) {
+          messagesManager.sendAction(`The devious padlock opens and ${getNickname(Player)}'s ${itemName} falls off as the timer expires`);
+        } else {
+          messagesManager.sendAction(`The devious padlock opens on ${getNickname(Player)}'s ${itemName} with loud click`);
+        }
         didUnlock = true;
       }
     }
     if (didUnlock) {
+      refreshProtectedItemsCache(Player);
+      runDogsInternalAction(() => CharacterRefresh(Player, false));
       scheduleStorageSync(250);
       scheduleAppearancePush(250);
     }
@@ -12071,9 +12421,58 @@ One of mods you are using is using an old version of SDK. It will work for now b
     }
     return changed;
   }
+  function normalizeSyncablePadlockConfig(config) {
+    return {
+      baseLock: config?.baseLock ?? "ExclusivePadlock" /* EXCLUSIVE */,
+      minimumRole: config?.minimumRole ?? 0 /* EVERYONE_EXCEPT_WEARER */,
+      memberNumbers: [...new Set(sanitizeMemberNumbers(config?.memberNumbers))].sort((a, b) => a - b),
+      note: config?.note ?? "",
+      preventCheatCommands: Boolean(config?.preventCheatCommands),
+      preventCheatButtons: Boolean(config?.preventCheatButtons),
+      unlockTime: config?.unlockTime?.trim() ?? "",
+      removeItemOnTimerExpire: Boolean(config?.removeItemOnTimerExpire),
+      combination: config?.combination?.hash ? { type: config.combination.type, hash: config.combination.hash } : null,
+      combinationHint: sanitizeCombinationHint(config?.combinationHint),
+      multiStepUnlock: Boolean(config?.multiStepUnlock)
+    };
+  }
+  function announceSyncedPadlocks(actor, target, changedGroups) {
+    const uniqueChanged = [...new Set(changedGroups)];
+    if (uniqueChanged.length === 0 || !ServerPlayerIsInChatRoom()) return;
+    const itemNames = uniqueChanged.map((groupName) => {
+      const wornItem = InventoryGet(target, groupName);
+      if (wornItem) return smartGetItemName(wornItem);
+      return getPadlockSettings(target, groupName)?.item?.name ?? groupName;
+    });
+    if (actor.IsPlayer() && target.IsPlayer()) {
+      if (itemNames.length === 1) {
+        messagesManager.sendAction(
+          `${getNickname(Player)} synced devious padlock configuration on <possessive> ${itemNames[0]}`
+        );
+      } else {
+        messagesManager.sendAction(
+          `${getNickname(Player)} synced devious padlock configurations on <possessive> items: ${itemNames.join(", ")}`
+        );
+      }
+      return;
+    }
+    if (itemNames.length === 1) {
+      messagesManager.sendAction(
+        `${getNickname(actor)} synced devious padlock configuration on ${getNickname(target)}'s ${itemNames[0]}`
+      );
+    } else {
+      messagesManager.sendAction(
+        `${getNickname(actor)} synced devious padlock configurations on ${getNickname(target)}'s items: ${itemNames.join(", ")}`
+      );
+    }
+  }
   function syncPadlockConfigurationWithItemGroups(groupNames, config, push = true) {
     const uniqueGroupNames = [...new Set(groupNames)].filter((g) => Boolean(modStorage.deviousPadlock?.itemGroups?.[g]));
-    if (uniqueGroupNames.length === 0) return;
+    if (uniqueGroupNames.length === 0) return [];
+    const beforeByGroup = /* @__PURE__ */ new Map();
+    for (const groupName of uniqueGroupNames) {
+      beforeByGroup.set(groupName, normalizeSyncablePadlockConfig(getPadlockSettings(Player, groupName)));
+    }
     unsyncItemGroups(uniqueGroupNames, false);
     modStorage.deviousPadlock.synced ??= [];
     const sameConfig = modStorage.deviousPadlock.synced.find(({ groupNames: existingGroups, ...rest }) => isEqual_default(rest, config));
@@ -12091,11 +12490,20 @@ One of mods you are using is using an old version of SDK. It will work for now b
         shouldPushChatRoomUpdate = true;
       }
     }
+    const changedGroups = [];
+    for (const groupName of uniqueGroupNames) {
+      const beforeConfig = beforeByGroup.get(groupName);
+      const afterConfig = normalizeSyncablePadlockConfig(getPadlockSettings(Player, groupName));
+      if (!isEqual_default(beforeConfig, afterConfig)) {
+        changedGroups.push(groupName);
+      }
+    }
     if (shouldPushChatRoomUpdate && ServerPlayerIsInChatRoom()) {
       runDogsInternalAction(() => ChatRoomCharacterUpdate(Player));
     }
     refreshProtectedItemsCache(Player);
     if (push) syncStorage();
+    return changedGroups;
   }
   function unsyncItemGroups(groupNames, push = true) {
     if (!modStorage.deviousPadlock.synced) return;
@@ -12322,12 +12730,14 @@ One of mods you are using is using an old version of SDK. It will work for now b
             });
           }
         }
+        const changedGroups = [];
         for (const bucket of groupedByConfig) {
-          syncPadlockConfigurationWithItemGroups(bucket.groups, bucket.config, false);
+          changedGroups.push(...syncPadlockConfigurationWithItemGroups(bucket.groups, bucket.config, false));
         }
         if (groupedByConfig.length > 0) {
           syncStorage();
         }
+        announceSyncedPadlocks(sender, Player, changedGroups);
       }
     );
     messagesManager.onPacket("removePadlock", RemovePadlockMessageDto, async (data, sender) => {
@@ -12340,6 +12750,10 @@ One of mods you are using is using an old version of SDK. It will work for now b
       if (!item) return;
       const currentSettings = getPadlockSettings(Player, groupName);
       if (itemGroups[groupName] && currentSettings?.combination?.hash) {
+        if (isMultiStepUnlockActive(currentSettings) && !canUnlockPadlock(groupName, sender, Player)) {
+          logger.warn("Ignored removePadlock packet: Multi-Step Unlock requires unlock permission:", data);
+          return;
+        }
         if (await hashCombination(data.combination) === currentSettings.combination.hash) {
           const itemName = smartGetItemName(item);
           delete modStorage.deviousPadlock.itemGroups[data.groupName];
@@ -12376,7 +12790,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
         if (isConfiguringLockedItemState(target, item)) {
           return hasKeyToPadlock(itemGroupName, Player, target);
         }
-        return canUnlockPadlock(itemGroupName, Player, target);
+        return canDirectUnlockPadlock(itemGroupName, Player, target);
       }
       return next(args);
     });
@@ -12390,10 +12804,10 @@ One of mods you are using is using an old version of SDK. It will work for now b
           if (isConfiguringLockedItemState(target, item) && hasKeyToPadlock(itemGroupName, Player, target)) {
             return true;
           }
-          if (canUnlockPadlock(itemGroupName, Player, target)) {
+          if (canDirectUnlockPadlock(itemGroupName, Player, target)) {
             return true;
           }
-          if (isGroupProtectedNow(itemGroupName, target)) {
+          if (isMultiStepUnlockActive(settings) || isGroupProtectedNow(itemGroupName, target)) {
             return false;
           }
         }
@@ -12433,7 +12847,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
       if (target && focusGroup && (target.IsPlayer() || target.DOGS)) {
         const wornItem = InventoryGet(target, focusGroup);
         const settings = getPadlockSettings(target, focusGroup);
-        if (settings && wornItem && isDeviousLock(wornItem, target) && (wornItem.Property?.LockedBy === "LoversPadlock" /* LOVERS */ || settings.baseLock === "LoversPadlock" /* LOVERS */) && canUnlockPadlock(focusGroup, Player, target)) {
+        if (settings && wornItem && isDeviousLock(wornItem, target) && (wornItem.Property?.LockedBy === "LoversPadlock" /* LOVERS */ || settings.baseLock === "LoversPadlock" /* LOVERS */) && canDirectUnlockPadlock(focusGroup, Player, target)) {
           return true;
         }
       }
@@ -12459,10 +12873,15 @@ One of mods you are using is using an old version of SDK. It will work for now b
           delete targetItem.Property.HonestLock;
         }
         if (target?.IsPlayer() && groupName) {
-          if (modStorage.deviousPadlock?.itemGroups?.[groupName] && (canUnlockPadlock(groupName, Player, Player) || safewordActiveDepth > 0)) {
+          if (modStorage.deviousPadlock?.itemGroups?.[groupName] && (canDirectUnlockPadlock(groupName, Player, Player) || safewordActiveDepth > 0)) {
             delete modStorage.deviousPadlock.itemGroups[groupName];
             unsyncItemGroups([groupName], false);
             syncStorage();
+          }
+        } else if (isRemoteControlTargetCharacter(target) && groupName) {
+          unmarkRemoteControlDeviousPadlock(groupName);
+          if (target.DOGS?.deviousPadlock?.itemGroups?.[groupName]) {
+            delete target.DOGS.deviousPadlock.itemGroups[groupName];
           }
         }
       }
@@ -12669,6 +13088,20 @@ One of mods you are using is using an old version of SDK. It will work for now b
               const ownerId = Number.isInteger(parsedOwner) ? parsedOwner : Player.MemberNumber;
               registerDeviousPadlockInModStorage(groupName, ownerId);
               syncStorage();
+            } else if (isRemoteControlTargetCharacter(C)) {
+              const parsedOwner = Number(MemberNumber ?? Player.MemberNumber);
+              const ownerId = Number.isInteger(parsedOwner) ? parsedOwner : Player.MemberNumber;
+              markRemoteControlDeviousPadlock(groupName);
+              if (C.DOGS) {
+                C.DOGS.deviousPadlock ??= {};
+                C.DOGS.deviousPadlock.itemGroups ??= {};
+                C.DOGS.deviousPadlock.itemGroups[groupName] = {
+                  item: { name: targetItemAfter.Asset.Name },
+                  owner: ownerId,
+                  lockTag: HONEST_LOCK_MARKER,
+                  lockedAt: (/* @__PURE__ */ new Date()).toISOString()
+                };
+              }
             } else if (C.DOGS) {
               messagesManager.sendPacket("putDeviousPadlock", {
                 groupName,
@@ -13070,7 +13503,10 @@ One of mods you are using is using an old version of SDK. It will work for now b
       if (entry.preventCheatCommands) compactEntry.preventCheatCommands = true;
       if (entry.preventCheatButtons) compactEntry.preventCheatButtons = true;
       if (entry.unlockTime) compactEntry.unlockTime = entry.unlockTime;
+      if (entry.removeItemOnTimerExpire) compactEntry.removeItemOnTimerExpire = true;
       if (entry.combination) compactEntry.combination = entry.combination;
+      if (entry.combinationHint) compactEntry.combinationHint = entry.combinationHint;
+      if (entry.multiStepUnlock) compactEntry.multiStepUnlock = true;
       publicItemGroups[groupName] = compactEntry;
     }
     return {
@@ -13547,6 +13983,17 @@ One of mods you are using is using an old version of SDK. It will work for now b
 
   // src/modules/changelog.ts
   var CHANGELOG_ENTRIES = [
+    {
+      title: "Experimental 1.05",
+      items: [
+        "Added a compact chat action message when syncing Devious Padlocks, listing all actually modified items (no message is posted if nothing changed).",
+        "Added a multi-line Hint field (up to 500 characters) for both Password and PIN padlocks, automatically hidden from the wearer while blind.",
+        "Added an optional Multi-Step Unlock (2FA) toggle requiring BOTH unlock permission and the Password/PIN to unlock (the lock creator remains exempt).",
+        "Added an optional 'Remove item when timer expires' checkbox next to Unlock Time so locked items can automatically come off when their timer runs out.",
+        "You can now place new Devious Padlocks remotely via Remote Control (/connect) if you have permission to lock the target.",
+        "Added a silent background update checker (for Experimental DOGS builds only) that notifies you once when a newer release is live."
+      ]
+    },
     {
       title: "Experimental 1.04",
       items: [
@@ -14055,6 +14502,122 @@ One of mods you are using is using an old version of SDK. It will work for now b
     });
   }
 
+  // src/modules/updateChecker.ts
+  var INITIAL_CHECK_DELAY_MS = 45 * 1e3;
+  var CHECK_INTERVAL_MS = 20 * 60 * 1e3;
+  var FETCH_TIMEOUT_MS = 8e3;
+  var detectedBundleScriptUrl = captureBundleScriptUrl();
+  var hasStartedUpdateChecker = false;
+  var updateCheckIntervalId = null;
+  var lastNotifiedVersion = null;
+  function captureBundleScriptUrl() {
+    try {
+      const currentScript = document.currentScript;
+      if (currentScript?.src) {
+        return currentScript.src;
+      }
+      for (const script of Array.from(document.scripts)) {
+        if (script.src && script.src.includes("adyaaagni.github.io/Devious-Obligate-Great-Stuff")) {
+          return script.src;
+        }
+      }
+    } catch {
+    }
+    return null;
+  }
+  function resolveVersionJsonUrl() {
+    try {
+      if (detectedBundleScriptUrl) {
+        return new URL("version.json", detectedBundleScriptUrl).toString();
+      }
+    } catch {
+    }
+    const isBetaBuild = /beta/i.test(MOD_VERSION);
+    return isBetaBuild ? "https://adyaaagni.github.io/Devious-Obligate-Great-Stuff/beta/version.json" : "https://adyaaagni.github.io/Devious-Obligate-Great-Stuff/version.json";
+  }
+  function parseExperimentalVersion(rawVersion) {
+    const match = /experimental\s+(\d+)\.(\d+)(?:-(beta))?/i.exec(rawVersion.trim());
+    if (!match) return null;
+    const major = Number.parseInt(match[1], 10);
+    const minor = Number.parseInt(match[2], 10);
+    if (!Number.isFinite(major) || !Number.isFinite(minor)) return null;
+    return {
+      major,
+      minor,
+      isBeta: Boolean(match[3])
+    };
+  }
+  function isRemoteVersionNewer(remoteVersion, localVersion) {
+    const remote = parseExperimentalVersion(remoteVersion);
+    const local = parseExperimentalVersion(localVersion);
+    if (!remote || !local) return false;
+    if (remote.major !== local.major) return remote.major > local.major;
+    if (remote.minor !== local.minor) return remote.minor > local.minor;
+    return local.isBeta && !remote.isBeta;
+  }
+  function notifyUpdateAvailable(remoteVersion) {
+    if (lastNotifiedVersion === remoteVersion) return;
+    lastNotifiedVersion = remoteVersion;
+    try {
+      toastsManager.success({
+        title: "DOGS Update Available",
+        message: `${remoteVersion} is now live! Reload Bondage Club (F5) when convenient.`,
+        duration: 8e3
+      });
+    } catch (error) {
+      logger.warn("Failed to show update toast:", error);
+    }
+    try {
+      if (typeof ServerPlayerIsInChatRoom === "function" && ServerPlayerIsInChatRoom()) {
+        const notice = document.createElement("p");
+        notice.style.margin = "0";
+        notice.style.color = "#92400e";
+        notice.style.fontWeight = "bold";
+        notice.textContent = `DOGS Update Available: ${remoteVersion} is now live (you are currently on ${MOD_VERSION}). Please reload Bondage Club (F5) when convenient to update.`;
+        messagesManager.sendLocal(notice);
+      }
+    } catch (error) {
+      logger.warn("Failed to post local update notice:", error);
+    }
+  }
+  async function checkForDogsUpdate() {
+    if (false) return;
+    const versionUrl = resolveVersionJsonUrl();
+    const separator = versionUrl.includes("?") ? "&" : "?";
+    const requestUrl = `${versionUrl}${separator}t=${Date.now()}`;
+    const controller = typeof AbortController === "function" ? new AbortController() : null;
+    const timeoutId = controller ? window.setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS) : null;
+    try {
+      const response = await fetch(requestUrl, {
+        cache: "no-store",
+        signal: controller?.signal
+      });
+      if (!response.ok) return;
+      const payload = await response.json();
+      const remoteVersion = typeof payload?.version === "string" ? payload.version.trim() : "";
+      if (!remoteVersion) return;
+      if (isRemoteVersionNewer(remoteVersion, MOD_VERSION)) {
+        notifyUpdateAvailable(remoteVersion);
+      }
+    } catch {
+    } finally {
+      if (timeoutId !== null) {
+        window.clearTimeout(timeoutId);
+      }
+    }
+  }
+  function startUpdateChecker() {
+    if (hasStartedUpdateChecker) return;
+    hasStartedUpdateChecker = true;
+    if (false) return;
+    window.setTimeout(() => {
+      void checkForDogsUpdate();
+    }, INITIAL_CHECK_DELAY_MS);
+    updateCheckIntervalId = window.setInterval(() => {
+      void checkForDogsUpdate();
+    }, CHECK_INTERVAL_MS);
+  }
+
   // src/modules/dialogs.ts
   function loadDialogs() {
     safeHookOptional("CharacterBuildDialog", HookPriority.OBSERVE, (args, next) => {
@@ -14335,6 +14898,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
     loadDialogs();
     loadRemoteControl();
     void loadDeviousPadlock();
+    startUpdateChecker();
     logger.log(`Ready! ${MOD_VERSION}`);
     toastsManager.success({
       title: getText("toasts.mod_loaded", { name: "DOGS" }),
