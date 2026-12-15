@@ -9625,6 +9625,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
   var remoteControlIsInteracting = false;
   var remoteControlTargetMemberNumber = null;
   var remoteControlTargetOnlineId = null;
+  var remoteControlSandboxCharacter = null;
   var remoteControlNewDeviousPadlockGroups = /* @__PURE__ */ new Set();
   var getRemoteControlTargetMemberNumber = () => remoteControlTargetMemberNumber;
   var markRemoteControlDeviousPadlock = (groupName) => {
@@ -9639,6 +9640,15 @@ One of mods you are using is using an old version of SDK. It will work for now b
       remoteControlTargetMemberNumber = null;
       remoteControlTargetOnlineId = null;
       remoteControlNewDeviousPadlockGroups.clear();
+      if (remoteControlSandboxCharacter) {
+        try {
+          if (typeof CharacterDelete === "function") {
+            CharacterDelete(remoteControlSandboxCharacter);
+          }
+        } catch {
+        }
+        remoteControlSandboxCharacter = null;
+      }
     }
   };
   var remoteControlControllers = [];
@@ -9911,12 +9921,12 @@ One of mods you are using is using an old version of SDK. It will work for now b
       return next(args);
     });
     safeHookOptional("DialogDraw", HookPriority.OBSERVE, (args, next) => {
-      if (!CurrentCharacter?.Canvas?.getContext("2d") || !CurrentCharacter?.CanvasBlink?.getContext("2d")) return next(args);
-      if (!remoteControlIsInteracting) return next(args);
+      if (!remoteControlIsInteracting || !CurrentCharacter) return next(args);
       next(args);
-      CurrentCharacter.Canvas.getContext("2d").globalAlpha = 1;
-      CurrentCharacter.CanvasBlink.getContext("2d").globalAlpha = 1;
-      CharacterAppearanceBuildCanvas(CurrentCharacter);
+      const ctx = CurrentCharacter.Canvas?.getContext("2d");
+      const blinkCtx = CurrentCharacter.CanvasBlink?.getContext("2d");
+      if (ctx) ctx.globalAlpha = 1;
+      if (blinkCtx) blinkCtx.globalAlpha = 1;
     });
     CommandCombine({
       Tag: "connect",
@@ -9963,32 +9973,80 @@ One of mods you are using is using an old version of SDK. It will work for now b
         if (!ServerPlayerIsInChatRoom()) return;
         if (CurrentScreen !== "ChatRoom") CommonSetScreen("Online", "ChatRoom");
         try {
-          const safeBundle = {
-            ...response.data.bundle,
-            ID: resolveSafeOnlineId(targetNumber, response.data.bundle.ID),
-            MemberNumber: response.data.bundle.MemberNumber ?? targetNumber,
-            AssetFamily: response.data.bundle.AssetFamily ?? "Female3DCG",
-            Appearance: Array.isArray(response.data.bundle.Appearance) ? response.data.bundle.Appearance : []
-          };
-          const C = CharacterLoadOnline(safeBundle, targetNumber);
-          if (response.data.dogsStorage && typeof response.data.dogsStorage === "object") {
-            C.DOGS = response.data.dogsStorage;
-            applyReceivedLockFlags(C, C.DOGS);
+          if (remoteControlSandboxCharacter) {
+            try {
+              if (typeof CharacterDelete === "function") {
+                CharacterDelete(remoteControlSandboxCharacter);
+              }
+            } catch {
+            }
+            remoteControlSandboxCharacter = null;
           }
-          remoteControlNewDeviousPadlockGroups.clear();
+          const rawBundle = response.data.bundle;
+          const sandboxOnlineId = `DOGS_RC_${targetNumber}_${Date.now()}`;
+          const safeAppearance = Array.isArray(response.data.bundle.Appearance) ? response.data.bundle.Appearance : [];
+          const C = CharacterCreate(
+            response.data.bundle.AssetFamily ?? "Female3DCG",
+            CharacterType.ONLINE,
+            sandboxOnlineId
+          );
+          const charAny = C;
+          C.ID = sandboxOnlineId;
+          C.OnlineID = sandboxOnlineId;
+          C.MemberNumber = response.data.bundle.MemberNumber ?? targetNumber;
+          C.Name = response.data.bundle.Name ?? `Member ${targetNumber}`;
+          C.Nickname = response.data.bundle.Nickname ?? "";
+          C.Owner = response.data.bundle.Owner ?? "";
+          C.Ownership = response.data.bundle.Ownership ?? null;
+          C.Lovership = Array.isArray(response.data.bundle.Lovership) ? response.data.bundle.Lovership : [];
+          C.WhiteList = Array.isArray(response.data.bundle.WhiteList) ? response.data.bundle.WhiteList : [];
+          C.BlackList = Array.isArray(response.data.bundle.BlackList) ? response.data.bundle.BlackList : [];
+          C.AllowedInteractions = response.data.bundle.AllowedInteractions ?? response.data.bundle.ItemPermission ?? 0;
+          charAny.ItemPermission = response.data.bundle.ItemPermission ?? C.AllowedInteractions;
+          C.OnlineSharedSettings = response.data.bundle.OnlineSharedSettings;
+          C.LabelColor = response.data.bundle.LabelColor;
+          C.Title = response.data.bundle.Title;
+          C.Difficulty = response.data.bundle.Difficulty;
+          C.ArousalSettings = response.data.bundle.ArousalSettings;
+          C.Description = response.data.bundle.Description ?? "";
+          C.Creation = response.data.bundle.Creation;
+          C.Reputation = Array.isArray(response.data.bundle.Reputation) ? response.data.bundle.Reputation : [];
+          C.ActivePose = Array.isArray(response.data.bundle.ActivePose) ? [...response.data.bundle.ActivePose] : [];
+          charAny.BlockItems = rawBundle.BlockItems ?? {};
+          charAny.LimitedItems = rawBundle.LimitedItems ?? {};
+          charAny.FavoriteItems = {};
+          charAny.Inventory = [];
+          const unpackPermissionsFn = window.ServerUnpackItemPermissions;
+          if (typeof unpackPermissionsFn === "function") {
+            try {
+              const unpacked = unpackPermissionsFn(rawBundle.BlockItems, rawBundle.LimitedItems);
+              if (CommonIsObject(unpacked)) {
+                charAny.PermissionItems = unpacked;
+              }
+            } catch {
+            }
+          }
+          ServerAppearanceLoadFromBundle(C, C.AssetFamily, safeAppearance, targetNumber);
+          if (response.data.dogsStorage) {
+            C.DOGS = response.data.dogsStorage;
+            applyReceivedLockFlags(C, response.data.dogsStorage);
+          }
+          CharacterRefresh(C, false);
+          if (typeof CharacterAppearanceBuildCanvas === "function") {
+            CharacterAppearanceBuildCanvas(C);
+          }
+          remoteControlSandboxCharacter = C;
           remoteControlTargetMemberNumber = targetNumber;
-          remoteControlTargetOnlineId = safeBundle.ID;
+          remoteControlTargetOnlineId = sandboxOnlineId;
+          remoteControlNewDeviousPadlockGroups.clear();
           setRemoteControlIsInteracting(true);
           ChatRoomFocusCharacter(C);
-          if (!C.AllowItem) C.AllowItem = true;
-          DialogChangeMode("items");
-          DialogChangeFocusToGroup(C, "ItemArms");
         } catch (error) {
+          logger.error("Failed to open remote control session:", error);
           setRemoteControlIsInteracting(false);
-          logger.error("Failed to open remote control character dialog:", error);
           toastsManager.error({
-            title: "Remote control failed",
-            message: "Could not open target character menu. Check browser console for details.",
+            title: "Remote Control Error",
+            message: "Could not load remote character appearance.",
             duration: 6e3
           });
         }
@@ -13991,6 +14049,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
         "Added an optional Multi-Step Unlock (2FA) toggle requiring BOTH unlock permission and the Password/PIN to unlock (the lock creator remains exempt).",
         "Added an optional 'Remove item when timer expires' checkbox next to Unlock Time so locked items can automatically come off when their timer runs out.",
         "You can now place new Devious Padlocks remotely via Remote Control (/connect) if you have permission to lock the target.",
+        "Fixed severe lag during Remote Control (/connect) and prevented it from stripping head icons of other mods (e.g. WCE, BCX, DOGS).",
         "Added a silent background update checker (for Experimental DOGS builds only) that notifies you once when a newer release is live."
       ]
     },
