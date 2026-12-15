@@ -8205,7 +8205,14 @@ One of mods you are using is using an old version of SDK. It will work for now b
     currentSyncConfigName;
     generalKeyDownListener = null;
     syncingClickListener = null;
+    activeTabResizeListener = null;
     memberNumberInputElement = null;
+    clearActiveTabResizeListener() {
+      if (this.activeTabResizeListener) {
+        window.removeEventListener("resize", this.activeTabResizeListener);
+        this.activeTabResizeListener = null;
+      }
+    }
     canEdit = () => {
       if (this.mode === "edit-sync-config" || this.itemGroupName === void 0) return true;
       if (canDirectUnlockPadlock(this.itemGroupName, Player, this.target)) return true;
@@ -8812,7 +8819,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
                 });
               }
               if (this.mode === "inspect-padlock" && typeof this.padlockSettings.combination?.hash === "string") {
-                this.createText({
+                const enterCombinationLabel = this.createText({
                   text: multiStepActive ? `${getText("settings.devious_padlock_editor.enter_combination")} (2FA: Key + Code)` : getText("settings.devious_padlock_editor.enter_combination"),
                   x: 1050,
                   y: 195,
@@ -8905,7 +8912,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
                   const wearerIsBlind = this.target.IsPlayer() && isPlayerCurrentlyBlind();
                   const hintContainer = this.createContainer({
                     x: 1050,
-                    y: 440,
+                    y: 448,
                     width: 750,
                     height: 225
                   });
@@ -8924,13 +8931,14 @@ One of mods you are using is using an old version of SDK. It will work for now b
                   hintHeader.style.alignItems = "center";
                   hintHeader.style.justifyContent = "space-between";
                   hintHeader.style.fontWeight = "bold";
-                  hintHeader.style.fontSize = "0.9em";
+                  hintHeader.style.fontSize = "0.82em";
+                  hintHeader.style.lineHeight = "1.2";
                   hintHeader.style.color = "#111827";
                   hintHeader.textContent = "Hint";
                   if (wearerIsBlind) {
                     const blindBadge = document.createElement("span");
                     blindBadge.textContent = "Hidden while blind";
-                    blindBadge.style.fontSize = "0.82em";
+                    blindBadge.style.fontSize = "0.85em";
                     blindBadge.style.color = "#b45309";
                     blindBadge.style.fontWeight = "bold";
                     hintHeader.appendChild(blindBadge);
@@ -8941,9 +8949,9 @@ One of mods you are using is using an old version of SDK. It will work for now b
                   hintBody.style.overflowY = "auto";
                   hintBody.style.whiteSpace = "pre-wrap";
                   hintBody.style.wordBreak = "break-word";
-                  hintBody.style.fontSize = "0.88em";
-                  hintBody.style.lineHeight = "1.45";
-                  hintBody.style.padding = "6px 8px";
+                  hintBody.style.fontSize = "1em";
+                  hintBody.style.lineHeight = "1.35";
+                  hintBody.style.padding = "8px 10px";
                   hintBody.style.border = "1px solid #d1d5db";
                   hintBody.style.borderRadius = "4px";
                   hintBody.style.background = wearerIsBlind ? "#e5e7eb" : "#f9fafb";
@@ -8957,19 +8965,29 @@ One of mods you are using is using an old version of SDK. It will work for now b
                   }
                   hintContainer.appendChild(hintHeader);
                   hintContainer.appendChild(hintBody);
+                  const syncHintFontSize = () => {
+                    const matchedSize = enterCombinationLabel.style.fontSize || window.getComputedStyle(enterCombinationLabel).fontSize || "min(3.4vh, 1.7vw)";
+                    hintContainer.style.fontSize = matchedSize;
+                  };
+                  syncHintFontSize();
+                  window.requestAnimationFrame(syncHintFontSize);
+                  this.clearActiveTabResizeListener();
+                  this.activeTabResizeListener = () => window.requestAnimationFrame(syncHintFontSize);
+                  window.addEventListener("resize", this.activeTabResizeListener);
                 }
               }
               if (this.padlockSettings.unlockTime) {
                 this.createText({
                   text: `${getText("settings.devious_padlock_editor.timer_expires_at")} ${new Date(this.padlockSettings.unlockTime).toUTCString()}`,
                   x: 1050,
-                  y: 690,
+                  y: 695,
                   width: 750
                 });
               }
             },
             unload: () => {
               if (this.generalKeyDownListener) window.removeEventListener("keydown", this.generalKeyDownListener);
+              this.clearActiveTabResizeListener();
             }
           },
           {
@@ -9018,7 +9036,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
               const multiStepCheckboxEl = this.createCheckbox({
                 text: "Multi-step unlock (key + code; creator exempt)",
                 x: 100,
-                y: 430,
+                y: 432,
                 width: 850,
                 isChecked: Boolean(this.padlockSettings.multiStepUnlock),
                 isDisabled: () => !this.canEdit(),
@@ -9026,18 +9044,18 @@ One of mods you are using is using an old version of SDK. It will work for now b
                   this.padlockSettings.multiStepUnlock = !this.padlockSettings.multiStepUnlock;
                 }
               });
-              this.createText({
+              const hintLabel = this.createText({
                 text: `Hint for Password / PIN (optional, max ${MAX_COMBINATION_HINT_LENGTH} chars):`,
                 x: 100,
-                y: 505,
+                y: 500,
                 width: 850,
                 fontSize: 2.8
               });
               const hintInput = this.createInput({
                 x: 100,
-                y: 550,
+                y: 544,
                 width: 850,
-                height: 155,
+                height: 162,
                 textArea: true,
                 value: this.padlockSettings.combinationHint ?? "",
                 placeholder: "Optional hint or riddle for Password / PIN (hidden from wearer while blind)...",
@@ -9059,6 +9077,24 @@ One of mods you are using is using an old version of SDK. It will work for now b
               hintInput.addEventListener("keydown", stopHintKeys);
               hintInput.addEventListener("keypress", stopHintKeys);
               hintInput.addEventListener("keyup", stopHintKeys);
+              const syncLockingTabFontSizes = () => {
+                const compactSize = hintLabel.style.fontSize || window.getComputedStyle(hintLabel).fontSize || "min(2.4vh, 1.2vw)";
+                if (multiStepCheckboxEl) {
+                  multiStepCheckboxEl.style.fontSize = compactSize;
+                  multiStepCheckboxEl.style.alignItems = "center";
+                  multiStepCheckboxEl.querySelectorAll("span, p, label, div").forEach((el) => {
+                    el.style.fontSize = compactSize;
+                    el.style.lineHeight = "1.2";
+                  });
+                }
+                hintInput.style.fontSize = compactSize;
+                hintInput.style.lineHeight = "1.35";
+              };
+              syncLockingTabFontSizes();
+              window.requestAnimationFrame(syncLockingTabFontSizes);
+              this.clearActiveTabResizeListener();
+              this.activeTabResizeListener = () => window.requestAnimationFrame(syncLockingTabFontSizes);
+              window.addEventListener("resize", this.activeTabResizeListener);
               this.createButton({
                 text: getText("common.reset"),
                 x: 700,
@@ -9168,6 +9204,9 @@ One of mods you are using is using an old version of SDK. It will work for now b
                 withBackground: true,
                 padding: 2
               });
+            },
+            unload: () => {
+              this.clearActiveTabResizeListener();
             }
           },
           {
@@ -9550,6 +9589,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
       });
     }
     onExit() {
+      this.clearActiveTabResizeListener();
       if (this.mode === "inspect-padlock") {
         if (ChatRoomData !== null) CommonSetScreen("Online", "ChatRoom");
         else CommonSetScreen("Room", "MainHall");
