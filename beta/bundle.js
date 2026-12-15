@@ -8260,6 +8260,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
         preventCheatCommands: this.padlockSettings.preventCheatCommands,
         preventCheatButtons: this.padlockSettings.preventCheatButtons,
         unlockTime: this.padlockSettings.unlockTime,
+        removeItemOnTimerExpire: Boolean(this.padlockSettings.removeItemOnTimerExpire),
         combinationHint: this.padlockSettings.combinationHint ?? "",
         multiStepUnlock: Boolean(this.padlockSettings.multiStepUnlock),
         combinationToUnlock: this.combinationToUnlock.value || void 0,
@@ -8654,6 +8655,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
       this.padlockSettings.note ??= "";
       this.padlockSettings.combinationHint ??= "";
       this.padlockSettings.multiStepUnlock ??= false;
+      this.padlockSettings.removeItemOnTimerExpire ??= false;
       this.combinationToUnlock = {
         value: "",
         isCorrect: null
@@ -8977,8 +8979,9 @@ One of mods you are using is using an old version of SDK. It will work for now b
                 }
               }
               if (this.padlockSettings.unlockTime) {
+                const autoRemoveNote = this.padlockSettings.removeItemOnTimerExpire ? " (auto-removes item)" : "";
                 this.createText({
-                  text: `${getText("settings.devious_padlock_editor.timer_expires_at")} ${new Date(this.padlockSettings.unlockTime).toUTCString()}`,
+                  text: `${getText("settings.devious_padlock_editor.timer_expires_at")} ${new Date(this.padlockSettings.unlockTime).toUTCString()}${autoRemoveNote}`,
                   x: 1050,
                   y: 695,
                   width: 750
@@ -9077,24 +9080,6 @@ One of mods you are using is using an old version of SDK. It will work for now b
               hintInput.addEventListener("keydown", stopHintKeys);
               hintInput.addEventListener("keypress", stopHintKeys);
               hintInput.addEventListener("keyup", stopHintKeys);
-              const syncLockingTabFontSizes = () => {
-                const compactSize = hintLabel.style.fontSize || window.getComputedStyle(hintLabel).fontSize || "min(2.4vh, 1.2vw)";
-                if (multiStepCheckboxEl) {
-                  multiStepCheckboxEl.style.fontSize = compactSize;
-                  multiStepCheckboxEl.style.alignItems = "center";
-                  multiStepCheckboxEl.querySelectorAll("span, p, label, div").forEach((el) => {
-                    el.style.fontSize = compactSize;
-                    el.style.lineHeight = "1.2";
-                  });
-                }
-                hintInput.style.fontSize = compactSize;
-                hintInput.style.lineHeight = "1.35";
-              };
-              syncLockingTabFontSizes();
-              window.requestAnimationFrame(syncLockingTabFontSizes);
-              this.clearActiveTabResizeListener();
-              this.activeTabResizeListener = () => window.requestAnimationFrame(syncLockingTabFontSizes);
-              window.addEventListener("resize", this.activeTabResizeListener);
               this.createButton({
                 text: getText("common.reset"),
                 x: 700,
@@ -9125,6 +9110,41 @@ One of mods you are using is using an old version of SDK. It will work for now b
                 withBackground: true,
                 padding: 2
               });
+              const removeItemOnTimerCheckboxEl = this.createCheckbox({
+                text: "Remove item when timer expires",
+                x: 1350,
+                y: 199,
+                width: 540,
+                isChecked: Boolean(this.padlockSettings.removeItemOnTimerExpire),
+                isDisabled: () => !this.canEdit(),
+                onChange: () => {
+                  this.padlockSettings.removeItemOnTimerExpire = !this.padlockSettings.removeItemOnTimerExpire;
+                }
+              });
+              if (removeItemOnTimerCheckboxEl) {
+                removeItemOnTimerCheckboxEl.style.zIndex = "2";
+              }
+              const applyCompactCheckboxStyle = (checkboxEl, fontSize) => {
+                if (!checkboxEl) return;
+                checkboxEl.style.fontSize = fontSize;
+                checkboxEl.style.alignItems = "center";
+                checkboxEl.querySelectorAll("span, p, label, div").forEach((el) => {
+                  el.style.fontSize = fontSize;
+                  el.style.lineHeight = "1.2";
+                });
+              };
+              const syncLockingTabFontSizes = () => {
+                const compactSize = hintLabel.style.fontSize || window.getComputedStyle(hintLabel).fontSize || "min(2.4vh, 1.2vw)";
+                applyCompactCheckboxStyle(multiStepCheckboxEl, compactSize);
+                applyCompactCheckboxStyle(removeItemOnTimerCheckboxEl, compactSize);
+                hintInput.style.fontSize = compactSize;
+                hintInput.style.lineHeight = "1.35";
+              };
+              syncLockingTabFontSizes();
+              window.requestAnimationFrame(syncLockingTabFontSizes);
+              this.clearActiveTabResizeListener();
+              this.activeTabResizeListener = () => window.requestAnimationFrame(syncLockingTabFontSizes);
+              window.addEventListener("resize", this.activeTabResizeListener);
               let unlockTimeValue = "";
               if (this.padlockSettings.unlockTime) {
                 const utcUnlockTime = new Date(this.padlockSettings.unlockTime);
@@ -9158,6 +9178,9 @@ One of mods you are using is using an old version of SDK. It will work for now b
                   });
                   this.padlockSettings.unlockTime = "";
                   unlockTime.value = "";
+                  this.padlockSettings.removeItemOnTimerExpire = false;
+                  const timerRemoveCheckboxInput = removeItemOnTimerCheckboxEl?.querySelector("input[type='checkbox']");
+                  if (timerRemoveCheckboxInput) timerRemoveCheckboxInput.checked = false;
                 }
               });
               this.createText({
@@ -9525,6 +9548,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
                     preventCheatCommands: restSync.preventCheatCommands,
                     preventCheatButtons: restSync.preventCheatButtons,
                     unlockTime: restSync.unlockTime,
+                    removeItemOnTimerExpire: restSync.removeItemOnTimerExpire,
                     combinationHint: restSync.combinationHint,
                     multiStepUnlock: restSync.multiStepUnlock,
                     combinationToUnlock: this.combinationToUnlock.value || void 0
@@ -11880,6 +11904,9 @@ One of mods you are using is using an old version of SDK. It will work for now b
     if (settings.unlockTime !== void 0) {
       data.unlockTime = settings.unlockTime.trim();
     }
+    if (settings.removeItemOnTimerExpire !== void 0) {
+      data.removeItemOnTimerExpire = Boolean(settings.removeItemOnTimerExpire);
+    }
     const padlockOwner = modStorage.deviousPadlock.itemGroups[padlockGroupName].owner;
     if (settings.baseLock !== void 0 && canUseBasePadlock(from, Player, padlockOwner, settings.baseLock) && isValidBaseLockForOwner(Player, padlockOwner, settings.baseLock)) {
       if (!(settings.baseLock === "LoversPadlock" /* LOVERS */ && Player.IsOwnedByCharacter(from) && LogQuery("BlockLoverLockOwner", "LoverRule")) && !(Player.MemberNumber === from.MemberNumber && (settings.baseLock === "OwnerPadlock" /* OWNER */ && LogQuery("BlockOwnerLockSelf", "OwnerRule") || settings.baseLock === "LoversPadlock" /* LOVERS */ && LogQuery("BlockLoverLockSelf", "LoverRule")))) data.baseLock = settings.baseLock;
@@ -11913,6 +11940,9 @@ One of mods you are using is using an old version of SDK. It will work for now b
     if (validated.unlockTime !== void 0 && validated.unlockTime !== "") {
       syncConfig.unlockTime = validated.unlockTime;
     }
+    if (validated.removeItemOnTimerExpire) {
+      syncConfig.removeItemOnTimerExpire = true;
+    }
     if (validated.combinationToLock !== void 0 && validated.combinationToLock.value.trim() !== "") {
       syncConfig.combination = {
         type: validated.combinationToLock.type,
@@ -11930,8 +11960,18 @@ One of mods you are using is using an old version of SDK. It will work for now b
   async function changePadlockSettings(groupName, config) {
     if (!modStorage.deviousPadlock.itemGroups?.[groupName]) return;
     if (config.unlockTime !== void 0) {
-      if (config.unlockTime === "") delete modStorage.deviousPadlock.itemGroups[groupName].unlockTime;
-      else modStorage.deviousPadlock.itemGroups[groupName].unlockTime = config.unlockTime;
+      if (config.unlockTime === "") {
+        delete modStorage.deviousPadlock.itemGroups[groupName].unlockTime;
+        if (config.removeItemOnTimerExpire === void 0) {
+          delete modStorage.deviousPadlock.itemGroups[groupName].removeItemOnTimerExpire;
+        }
+      } else {
+        modStorage.deviousPadlock.itemGroups[groupName].unlockTime = config.unlockTime;
+      }
+    }
+    if (config.removeItemOnTimerExpire !== void 0) {
+      if (config.removeItemOnTimerExpire) modStorage.deviousPadlock.itemGroups[groupName].removeItemOnTimerExpire = true;
+      else delete modStorage.deviousPadlock.itemGroups[groupName].removeItemOnTimerExpire;
     }
     if (config.combinationToLock !== void 0) {
       if (config.combinationToLock.value.trim() === "") {
@@ -12282,20 +12322,37 @@ One of mods you are using is using an old version of SDK. It will work for now b
     let didUnlock = false;
     for (const _groupName in modStorage.deviousPadlock.itemGroups ?? {}) {
       const groupName = _groupName;
-      const unlockTime = getPadlockSettings(Player, groupName)?.unlockTime;
+      const settings = getPadlockSettings(Player, groupName);
+      const unlockTime = settings?.unlockTime;
       const item = InventoryGet(Player, groupName);
       if (!item) continue;
       if (unlockTime && new Date(unlockTime) < /* @__PURE__ */ new Date()) {
         const itemName = smartGetItemName(item);
-        messagesManager.sendAction(`The devious padlock opens on ${getNickname(Player)}'s ${itemName} with loud click`);
+        const shouldRemoveItem = Boolean(settings?.removeItemOnTimerExpire) && !(groupName === "ItemNeck" && item.Asset?.Name === "SlaveCollar" && Player.Ownership?.Stage === 1);
         delete modStorage.deviousPadlock.itemGroups[groupName];
         unsyncItemGroups([groupName], false);
         missingProtectedLockSince.delete(groupName);
-        runDogsInternalAction(() => InventoryUnlock(Player, groupName));
+        runDogsInternalAction(() => {
+          if (item.Property) {
+            delete item.Property.IsDeviousLock;
+            delete item.Property.HonestLock;
+          }
+          InventoryUnlock(Player, groupName);
+          if (shouldRemoveItem) {
+            InventoryRemove(Player, groupName);
+          }
+        });
+        if (shouldRemoveItem) {
+          messagesManager.sendAction(`The devious padlock opens and ${getNickname(Player)}'s ${itemName} falls off as the timer expires`);
+        } else {
+          messagesManager.sendAction(`The devious padlock opens on ${getNickname(Player)}'s ${itemName} with loud click`);
+        }
         didUnlock = true;
       }
     }
     if (didUnlock) {
+      refreshProtectedItemsCache(Player);
+      runDogsInternalAction(() => CharacterRefresh(Player, false));
       scheduleStorageSync(250);
       scheduleAppearancePush(250);
     }
@@ -12373,6 +12430,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
       preventCheatCommands: Boolean(config?.preventCheatCommands),
       preventCheatButtons: Boolean(config?.preventCheatButtons),
       unlockTime: config?.unlockTime?.trim() ?? "",
+      removeItemOnTimerExpire: Boolean(config?.removeItemOnTimerExpire),
       combination: config?.combination?.hash ? { type: config.combination.type, hash: config.combination.hash } : null,
       combinationHint: sanitizeCombinationHint(config?.combinationHint),
       multiStepUnlock: Boolean(config?.multiStepUnlock)
@@ -13445,6 +13503,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
       if (entry.preventCheatCommands) compactEntry.preventCheatCommands = true;
       if (entry.preventCheatButtons) compactEntry.preventCheatButtons = true;
       if (entry.unlockTime) compactEntry.unlockTime = entry.unlockTime;
+      if (entry.removeItemOnTimerExpire) compactEntry.removeItemOnTimerExpire = true;
       if (entry.combination) compactEntry.combination = entry.combination;
       if (entry.combinationHint) compactEntry.combinationHint = entry.combinationHint;
       if (entry.multiStepUnlock) compactEntry.multiStepUnlock = true;
@@ -13930,6 +13989,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
         "Added a compact chat action message when syncing Devious Padlocks, listing all actually modified items (no message is posted if nothing changed).",
         "Added a multi-line Hint field (up to 500 characters) for both Password and PIN padlocks, automatically hidden from the wearer while blind.",
         "Added an optional Multi-Step Unlock (2FA) toggle requiring BOTH unlock permission and the Password/PIN to unlock (the lock creator remains exempt).",
+        "Added an optional 'Remove item when timer expires' checkbox next to Unlock Time so locked items can automatically come off when their timer runs out.",
         "You can now place new Devious Padlocks remotely via Remote Control (/connect) if you have permission to lock the target.",
         "Added a silent background update checker (for Experimental DOGS builds only) that notifies you once when a newer release is live."
       ]
