@@ -8746,8 +8746,9 @@ One of mods you are using is using an old version of SDK. It will work for now b
                 color: "red",
                 padding: 2
               }).style.textAlign = "center";
+              const safeOwnerNumber = typeof this.padlockSettings.owner === "number" && Number.isInteger(this.padlockSettings.owner) && this.padlockSettings.owner >= 0 ? String(this.padlockSettings.owner) : "Unknown";
               this.createText({
-                text: getText("settings.devious_padlock_editor.member_number_on_padlock") + " " + this.padlockSettings.owner,
+                text: `${getText("settings.devious_padlock_editor.member_number_on_padlock")} ${safeOwnerNumber}`,
                 width: 900,
                 x: 100,
                 y: 340
@@ -8802,13 +8803,15 @@ One of mods you are using is using an old version of SDK. It will work for now b
                     const result = await dialogsManager.prompt({
                       message: getText("dialogs.name_of_profile")
                     });
-                    if (result === false || result.trim() === "") return;
+                    if (result === false) return;
+                    const safeProfileName = sanitizePlainText(result, 60);
+                    if (safeProfileName === "") return;
                     modStorage.deviousPadlock.profiles ??= [];
-                    const configIndex = modStorage.deviousPadlock.profiles.findIndex((c) => c.name === result);
+                    const configIndex = modStorage.deviousPadlock.profiles.findIndex((c) => c.name === safeProfileName);
                     if (configIndex !== -1 && await dialogsManager.confirm({ message: getText("dialogs.confirm_profile_overwriting") }) === false) return;
                     const { owner, item, combination, lockTag, lockedAt, ...rest } = cloneDeep_default(this.padlockSettings);
                     const syncConfig = {
-                      name: result,
+                      name: safeProfileName,
                       ...rest
                     };
                     if (configIndex === -1) {
@@ -8979,13 +8982,16 @@ One of mods you are using is using an old version of SDK. It will work for now b
                 }
               }
               if (this.padlockSettings.unlockTime) {
-                const autoRemoveNote = this.padlockSettings.removeItemOnTimerExpire ? " (auto-removes item)" : "";
-                this.createText({
-                  text: `${getText("settings.devious_padlock_editor.timer_expires_at")} ${new Date(this.padlockSettings.unlockTime).toUTCString()}${autoRemoveNote}`,
-                  x: 1050,
-                  y: 695,
-                  width: 750
-                });
+                const parsedUnlockDate = new Date(this.padlockSettings.unlockTime);
+                if (!Number.isNaN(parsedUnlockDate.getTime())) {
+                  const autoRemoveNote = this.padlockSettings.removeItemOnTimerExpire ? " (auto-removes item)" : "";
+                  this.createText({
+                    text: `${getText("settings.devious_padlock_editor.timer_expires_at")} ${parsedUnlockDate.toUTCString()}${autoRemoveNote}`,
+                    x: 1050,
+                    y: 695,
+                    width: 750
+                  });
+                }
               }
             },
             unload: () => {
@@ -9148,8 +9154,10 @@ One of mods you are using is using an old version of SDK. It will work for now b
               let unlockTimeValue = "";
               if (this.padlockSettings.unlockTime) {
                 const utcUnlockTime = new Date(this.padlockSettings.unlockTime);
-                const localUnlockTime = new Date(utcUnlockTime.getTime() - utcUnlockTime.getTimezoneOffset() * 6e4);
-                unlockTimeValue = localUnlockTime.toISOString().slice(0, 16);
+                if (!Number.isNaN(utcUnlockTime.getTime())) {
+                  const localUnlockTime = new Date(utcUnlockTime.getTime() - utcUnlockTime.getTimezoneOffset() * 6e4);
+                  unlockTimeValue = localUnlockTime.toISOString().slice(0, 16);
+                }
               }
               const unlockTime = this.createInput({
                 x: 1050,
@@ -9505,7 +9513,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
                   },
                   ...modStorage.deviousPadlock.profiles?.map((c) => ({
                     name: c.name,
-                    text: c.name
+                    text: sanitizePlainText(c.name, 60) || "Profile"
                   })) ?? []
                 ],
                 onChange: async (configName) => {
@@ -9620,439 +9628,6 @@ One of mods you are using is using an old version of SDK. It will work for now b
       }
     }
   };
-
-  // src/modules/remoteControl.ts
-  var remoteControlIsInteracting = false;
-  var remoteControlTargetMemberNumber = null;
-  var remoteControlTargetOnlineId = null;
-  var remoteControlSandboxCharacter = null;
-  var remoteControlNewDeviousPadlockGroups = /* @__PURE__ */ new Set();
-  var getRemoteControlTargetMemberNumber = () => remoteControlTargetMemberNumber;
-  var markRemoteControlDeviousPadlock = (groupName) => {
-    remoteControlNewDeviousPadlockGroups.add(groupName);
-  };
-  var unmarkRemoteControlDeviousPadlock = (groupName) => {
-    remoteControlNewDeviousPadlockGroups.delete(groupName);
-  };
-  var setRemoteControlIsInteracting = (value) => {
-    remoteControlIsInteracting = value;
-    if (!value) {
-      remoteControlTargetMemberNumber = null;
-      remoteControlTargetOnlineId = null;
-      remoteControlNewDeviousPadlockGroups.clear();
-      if (remoteControlSandboxCharacter) {
-        try {
-          if (typeof CharacterDelete === "function") {
-            CharacterDelete(remoteControlSandboxCharacter);
-          }
-        } catch {
-        }
-        remoteControlSandboxCharacter = null;
-      }
-    }
-  };
-  var remoteControlControllers = [];
-  var isSendingRemoteControlUpdate = false;
-  function snapshotItemSlots(character) {
-    const map = /* @__PURE__ */ new Map();
-    if (!character || !Array.isArray(character.Appearance)) return map;
-    for (const item of character.Appearance) {
-      const group = item?.Asset?.Group;
-      if (!group || !group.IsItem()) continue;
-      map.set(group.Name, {
-        assetName: item.Asset.Name,
-        displayName: smartGetItemName(item),
-        signature: JSON.stringify({
-          name: item.Asset.Name,
-          color: item.Color ?? null,
-          property: ItemPropertiesCompress(item) ?? null,
-          craft: item.Craft ?? null
-        })
-      });
-    }
-    return map;
-  }
-  function formatItemSummaryList(names, maxItems = 4) {
-    if (names.length <= maxItems) return names.join(", ");
-    return `${names.slice(0, maxItems).join(", ")} (+${names.length - maxItems} more)`;
-  }
-  function buildRemoteChangeSummary(beforeItems, afterItems) {
-    const added = [];
-    const removed = [];
-    const changed = [];
-    for (const [groupName, after] of afterItems.entries()) {
-      const before = beforeItems.get(groupName);
-      if (!before) {
-        added.push(after.displayName);
-      } else if (before.assetName !== after.assetName) {
-        changed.push(after.displayName);
-      } else if (before.signature !== after.signature) {
-        changed.push(after.displayName);
-      }
-    }
-    for (const [groupName, before] of beforeItems.entries()) {
-      if (!afterItems.has(groupName)) {
-        removed.push(before.displayName);
-      }
-    }
-    const parts = [];
-    if (added.length > 0) parts.push(`added ${formatItemSummaryList(added)}`);
-    if (removed.length > 0) parts.push(`removed ${formatItemSummaryList(removed)}`);
-    if (changed.length > 0) parts.push(`changed ${formatItemSummaryList(changed)}`);
-    return parts.join("; ");
-  }
-  function hasPermissionForRemoteControl(targetId) {
-    const immersive = isImmersiveModeEnabled();
-    if (!immersive && !modStorage.remoteControl.state) return false;
-    const effectiveRole = immersive ? mapPutMinimumRoleToRemoteRole(modStorage.deviousPadlock?.putMinimumRole) : modStorage.remoteControl.connectMinimumRole;
-    if (effectiveRole === 1 /* WHITELIST */) {
-      return Player.IsLoverOfMemberNumber(targetId) || Player.IsOwnedByMemberNumber(targetId) || Player.WhiteList.includes(targetId);
-    }
-    if (effectiveRole === 2 /* LOVER */) {
-      return Player.IsLoverOfMemberNumber(targetId) || Player.IsOwnedByMemberNumber(targetId);
-    }
-    if (effectiveRole === 3 /* OWNER */) {
-      return Player.IsOwnedByMemberNumber(targetId);
-    }
-    return Player.FriendList.includes(targetId) || Player.WhiteList.includes(targetId) || Player.IsLoverOfMemberNumber(targetId) || Player.IsOwnedByMemberNumber(targetId);
-  }
-  function resolveSafeOnlineId(memberNumber, preferredId) {
-    if (typeof preferredId === "string" && preferredId.trim() !== "") {
-      return preferredId;
-    }
-    if (typeof preferredId === "number" && Number.isFinite(preferredId)) {
-      return String(preferredId);
-    }
-    if (Array.isArray(ChatRoomCharacter)) {
-      const roomChar = ChatRoomCharacter.find((ch) => ch.MemberNumber === memberNumber);
-      if (roomChar && typeof roomChar.OnlineID === "string" && roomChar.OnlineID.trim() !== "") {
-        return roomChar.OnlineID;
-      }
-    }
-    return `DOGS_RC_${memberNumber}`;
-  }
-  function loadRemoteControl() {
-    messagesManager.onRequest("remoteControlConnect", (data, sender, senderName) => {
-      const senderNumber = typeof sender === "number" ? sender : sender.MemberNumber;
-      if (!hasPermissionForRemoteControl(senderNumber)) {
-        return {
-          rejectReason: `You don't fit minimum role`
-        };
-      }
-      if (!ServerPlayerIsInChatRoom()) {
-        return {
-          rejectReason: "Target player is not in chat room right now"
-        };
-      }
-      if (!remoteControlControllers.includes(senderNumber)) {
-        remoteControlControllers.push(senderNumber);
-      }
-      messagesManager.sendLocal(`<b>${senderName} (${senderNumber})</b> remotely connected to you.`);
-      const pb = typeof ServerPackItemPermissions === "function" ? ServerPackItemPermissions(Player.PermissionItems) : { BlockItems: {}, LimitedItems: {} };
-      return {
-        bundle: {
-          ID: resolveSafeOnlineId(Player.MemberNumber, Player.OnlineID),
-          Name: Player.Name,
-          ActivePose: Player.ActivePose,
-          ArousalSettings: Player.ArousalSettings,
-          AssetFamily: Player.AssetFamily,
-          BlackList: Player.BlackList,
-          BlockItems: pb.BlockItems,
-          Creation: Player.Creation,
-          Description: Player.Description,
-          Difficulty: Player.Difficulty,
-          FavoriteItems: {},
-          Game: {},
-          Inventory: {},
-          LimitedItems: pb.LimitedItems,
-          ItemPermission: Player.AllowedInteractions,
-          AllowedInteractions: Player.AllowedInteractions,
-          Lovership: Player.Lovership,
-          LabelColor: Player.LabelColor,
-          MemberNumber: Player.MemberNumber,
-          Nickname: Player.Nickname,
-          OnlineSharedSettings: Player.OnlineSharedSettings,
-          Owner: Player.Owner,
-          Ownership: Player.Ownership,
-          Reputation: Player.Reputation,
-          Title: Player.Title,
-          WhiteList: Player.WhiteList.includes(senderNumber) ? [senderNumber] : [],
-          Appearance: ServerAppearanceBundle(Player.Appearance)
-        },
-        dogsStorage: buildPublicSyncStorage()
-      };
-    });
-    messagesManager.onRequest("remoteControlUpdate", (data, sender, senderName) => {
-      const senderNumber = typeof sender === "number" ? sender : sender.MemberNumber;
-      if (!hasPermissionForRemoteControl(senderNumber) || !remoteControlControllers.includes(senderNumber) || !data?.bundle) {
-        return {
-          wasChanged: false
-        };
-      }
-      const beforeFullBundle = JSON.stringify(ServerAppearanceBundle(Player.Appearance));
-      const beforeItems = snapshotItemSlots(Player);
-      const newDeviousPadlockGroups = Array.isArray(data.newDeviousPadlockGroups) ? data.newDeviousPadlockGroups.filter((g) => typeof g === "string") : [];
-      applyRemoteControlAppearanceUpdate(senderNumber, data.bundle, newDeviousPadlockGroups);
-      const afterFullBundle = JSON.stringify(ServerAppearanceBundle(Player.Appearance));
-      const afterItems = snapshotItemSlots(Player);
-      const summary = buildRemoteChangeSummary(beforeItems, afterItems);
-      const appearanceActuallyChanged = beforeFullBundle !== afterFullBundle;
-      const shouldNotifyOthers = isImmersiveModeEnabled() || (modStorage.remoteControl.notifyOthers ?? true);
-      if (appearanceActuallyChanged) {
-        if (summary) {
-          messagesManager.sendLocal(`<b>${senderName} (${senderNumber})</b> remotely updated your appearance (${summary}).`);
-          if (shouldNotifyOthers) {
-            messagesManager.sendAction(`${getNickname(Player)}'s appearance was remotely changed (${summary})`);
-          }
-        } else {
-          messagesManager.sendLocal(`<b>${senderName} (${senderNumber})</b> remotely changed your appearance.`);
-          if (shouldNotifyOthers) {
-            messagesManager.sendAction(`${getNickname(Player)}'s appearance was remotely changed`);
-          }
-        }
-      }
-      const controllerIndex = remoteControlControllers.indexOf(senderNumber);
-      if (controllerIndex !== -1) {
-        remoteControlControllers.splice(controllerIndex, 1);
-      }
-      return {
-        wasChanged: true
-      };
-    });
-    safeHookOptional("ServerSend", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
-      if (remoteControlIsInteracting && remoteControlTargetMemberNumber !== null) {
-        const [command, data] = args;
-        if (CommonIsObject(data)) {
-          const payload = data;
-          if (command === "ChatRoomCharacterItemUpdate" && payload.Target === remoteControlTargetMemberNumber) {
-            return;
-          }
-          if (command === "ChatRoomCharacterUpdate" && (payload.MemberNumber === remoteControlTargetMemberNumber || remoteControlTargetOnlineId !== null && payload.ID === remoteControlTargetOnlineId)) {
-            return;
-          }
-          if (command === "ChatRoomChat" && (payload.Type === "Action" || payload.Type === "Activity")) {
-            const dict = Array.isArray(payload.Dictionary) ? payload.Dictionary : [];
-            const mentionsRemoteTarget = dict.some((entry) => {
-              if (!CommonIsObject(entry)) return false;
-              const rec = entry;
-              return rec.MemberNumber === remoteControlTargetMemberNumber || rec.TargetCharacter === remoteControlTargetMemberNumber || rec.DestinationCharacter === remoteControlTargetMemberNumber;
-            });
-            const mentionsSelfAsTarget = dict.some((entry) => {
-              if (!CommonIsObject(entry)) return false;
-              const rec = entry;
-              return rec.TargetCharacter === Player.MemberNumber || rec.DestinationCharacter === Player.MemberNumber || (rec.Tag === "DestinationCharacter" || rec.Tag === "DestinationCharacterName" || rec.Tag === "TargetCharacter" || rec.Tag === "TargetCharacterName") && rec.MemberNumber === Player.MemberNumber;
-            });
-            if (mentionsRemoteTarget || CurrentCharacter?.MemberNumber === remoteControlTargetMemberNumber && !mentionsSelfAsTarget) {
-              return;
-            }
-          }
-        }
-      }
-      return next(args);
-    });
-    safeHookOptional("DialogMenuButtonBuild", HookPriority.ADD_BEHAVIOR, (args, next) => {
-      next(args);
-      if (remoteControlIsInteracting && Array.isArray(DialogMenuButton)) {
-        DialogMenuButton = DialogMenuButton.filter((btn) => btn !== "Activity");
-      }
-    });
-    safeHookOptional("DialogLeave", HookPriority.ADD_BEHAVIOR, (args, next) => {
-      if (remoteControlIsInteracting) {
-        return DialogLeaveFocusItem();
-      }
-      return next(args);
-    });
-    safeHookOptional("DialogMenuBack", HookPriority.ADD_BEHAVIOR, async (args, next) => {
-      const C = CurrentCharacter;
-      if (remoteControlIsInteracting && C) {
-        if (DialogFocusItem) {
-          return next(args);
-        }
-        if (isSendingRemoteControlUpdate) return;
-        isSendingRemoteControlUpdate = true;
-        const toastId = toastsManager.spinner({
-          title: "Updating appearance...",
-          message: `Member number: ${C.MemberNumber}`
-        });
-        try {
-          const response = await messagesManager.sendRequest({
-            type: "beep",
-            message: "remoteControlUpdate",
-            data: {
-              bundle: ServerAppearanceBundle(C.Appearance),
-              newDeviousPadlockGroups: [...remoteControlNewDeviousPadlockGroups]
-            },
-            target: C.MemberNumber
-          });
-          toastsManager.removeSpinner(toastId);
-          setRemoteControlIsInteracting(false);
-          DialogLeave();
-          if (response.isError) {
-            return toastsManager.error({
-              message: "Your changes weren't applied",
-              duration: 5e3
-            });
-          }
-          if (response.data?.wasChanged) {
-            toastsManager.success({
-              message: "Your changes were applied",
-              duration: 5e3
-            });
-          } else {
-            toastsManager.error({
-              message: "Your changes weren't applied",
-              duration: 5e3
-            });
-          }
-        } catch (error) {
-          logger.error("Failed to send remoteControlUpdate:", error);
-          toastsManager.removeSpinner(toastId);
-          setRemoteControlIsInteracting(false);
-          DialogLeave();
-          toastsManager.error({
-            message: "Your changes weren't applied",
-            duration: 5e3
-          });
-        } finally {
-          isSendingRemoteControlUpdate = false;
-        }
-        return;
-      }
-      return next(args);
-    });
-    safeHookOptional("DialogDraw", HookPriority.OBSERVE, (args, next) => {
-      if (!remoteControlIsInteracting || !CurrentCharacter) return next(args);
-      next(args);
-      const ctx = CurrentCharacter.Canvas?.getContext("2d");
-      const blinkCtx = CurrentCharacter.CanvasBlink?.getContext("2d");
-      if (ctx) ctx.globalAlpha = 1;
-      if (blinkCtx) blinkCtx.globalAlpha = 1;
-    });
-    CommandCombine({
-      Tag: "connect",
-      Description: "Remotely connect to target player using DOGS remote control",
-      Action: async (argumentsString, message, args) => {
-        const targetNumber = parseInt(args[0], 10);
-        if (!targetNumber) {
-          return messagesManager.sendLocal(
-            `Example: /connect <member number>`
-          );
-        }
-        if (targetNumber === Player.MemberNumber) {
-          return toastsManager.error({
-            title: "Invalid target",
-            message: "You cannot remotely connect to yourself.",
-            duration: 4e3
-          });
-        }
-        const toastId = toastsManager.spinner({
-          title: "Connecting...",
-          message: `Member number: ${targetNumber}`
-        });
-        const response = await messagesManager.sendRequest({
-          type: "beep",
-          message: "remoteControlConnect",
-          target: targetNumber
-        });
-        toastsManager.removeSpinner(toastId);
-        if (response.isError) {
-          return toastsManager.error({
-            title: "Connection was not established",
-            message: "Something wrong happened... Maybe target player offline or not using DOGS?",
-            duration: 6e3
-          });
-        }
-        if (response.data?.rejectReason) {
-          return toastsManager.error({
-            title: "Connection rejected",
-            message: response.data.rejectReason,
-            duration: 6e3
-          });
-        }
-        if (!response.data?.bundle) return;
-        if (!ServerPlayerIsInChatRoom()) return;
-        if (CurrentScreen !== "ChatRoom") CommonSetScreen("Online", "ChatRoom");
-        try {
-          if (remoteControlSandboxCharacter) {
-            try {
-              if (typeof CharacterDelete === "function") {
-                CharacterDelete(remoteControlSandboxCharacter);
-              }
-            } catch {
-            }
-            remoteControlSandboxCharacter = null;
-          }
-          const rawBundle = response.data.bundle;
-          const sandboxOnlineId = `DOGS_RC_${targetNumber}_${Date.now()}`;
-          const safeAppearance = Array.isArray(response.data.bundle.Appearance) ? response.data.bundle.Appearance : [];
-          const C = CharacterCreate(
-            response.data.bundle.AssetFamily ?? "Female3DCG",
-            CharacterType.ONLINE,
-            sandboxOnlineId
-          );
-          const charAny = C;
-          C.ID = sandboxOnlineId;
-          C.OnlineID = sandboxOnlineId;
-          C.MemberNumber = response.data.bundle.MemberNumber ?? targetNumber;
-          C.Name = response.data.bundle.Name ?? `Member ${targetNumber}`;
-          C.Nickname = response.data.bundle.Nickname ?? "";
-          C.Owner = response.data.bundle.Owner ?? "";
-          C.Ownership = response.data.bundle.Ownership ?? null;
-          C.Lovership = Array.isArray(response.data.bundle.Lovership) ? response.data.bundle.Lovership : [];
-          C.WhiteList = Array.isArray(response.data.bundle.WhiteList) ? response.data.bundle.WhiteList : [];
-          C.BlackList = Array.isArray(response.data.bundle.BlackList) ? response.data.bundle.BlackList : [];
-          C.AllowedInteractions = response.data.bundle.AllowedInteractions ?? response.data.bundle.ItemPermission ?? 0;
-          charAny.ItemPermission = response.data.bundle.ItemPermission ?? C.AllowedInteractions;
-          C.OnlineSharedSettings = response.data.bundle.OnlineSharedSettings;
-          C.LabelColor = response.data.bundle.LabelColor;
-          C.Title = response.data.bundle.Title;
-          C.Difficulty = response.data.bundle.Difficulty;
-          C.ArousalSettings = response.data.bundle.ArousalSettings;
-          C.Description = response.data.bundle.Description ?? "";
-          C.Creation = response.data.bundle.Creation;
-          C.Reputation = Array.isArray(response.data.bundle.Reputation) ? response.data.bundle.Reputation : [];
-          C.ActivePose = Array.isArray(response.data.bundle.ActivePose) ? [...response.data.bundle.ActivePose] : [];
-          charAny.BlockItems = rawBundle.BlockItems ?? {};
-          charAny.LimitedItems = rawBundle.LimitedItems ?? {};
-          charAny.FavoriteItems = {};
-          charAny.Inventory = [];
-          const unpackPermissionsFn = window.ServerUnpackItemPermissions;
-          if (typeof unpackPermissionsFn === "function") {
-            try {
-              const unpacked = unpackPermissionsFn(rawBundle.BlockItems, rawBundle.LimitedItems);
-              if (CommonIsObject(unpacked)) {
-                charAny.PermissionItems = unpacked;
-              }
-            } catch {
-            }
-          }
-          ServerAppearanceLoadFromBundle(C, C.AssetFamily, safeAppearance, targetNumber);
-          if (response.data.dogsStorage) {
-            C.DOGS = response.data.dogsStorage;
-            applyReceivedLockFlags(C, response.data.dogsStorage);
-          }
-          CharacterRefresh(C, false);
-          if (typeof CharacterAppearanceBuildCanvas === "function") {
-            CharacterAppearanceBuildCanvas(C);
-          }
-          remoteControlSandboxCharacter = C;
-          remoteControlTargetMemberNumber = targetNumber;
-          remoteControlTargetOnlineId = sandboxOnlineId;
-          remoteControlNewDeviousPadlockGroups.clear();
-          setRemoteControlIsInteracting(true);
-          ChatRoomFocusCharacter(C);
-        } catch (error) {
-          logger.error("Failed to open remote control session:", error);
-          setRemoteControlIsInteracting(false);
-          toastsManager.error({
-            title: "Remote Control Error",
-            message: "Could not load remote character appearance.",
-            duration: 6e3
-          });
-        }
-      }
-    });
-  }
 
   // src/dto/decorators.ts
   function ValidateWith(validator, validationOptions) {
@@ -10188,7 +9763,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
   ], SyncPadlockMessageDto.prototype, "targetMemberNumber", 2);
 
   // src/constants.ts
-  var MOD_VERSION = "Experimental 1.05";
+  var MOD_VERSION = "Experimental 1.06";
   var MIN_RECOMMENDED_DOGS_VERSION = { major: 1, minor: 2 };
   var GITHUB_REPO_URL = "https://github.com/AdyaAagni/Devious-Obligate-Great-Stuff";
   var KNOWN_CHEAT_COMMANDS = [
@@ -10320,6 +9895,14 @@ One of mods you are using is using an old version of SDK. It will work for now b
     BasePadlock2["LOVERS"] = "LoversPadlock";
     return BasePadlock2;
   })(BasePadlock || {});
+  var PutPadlockMinimumRole = /* @__PURE__ */ ((PutPadlockMinimumRole2) => {
+    PutPadlockMinimumRole2[PutPadlockMinimumRole2["PUBLIC"] = 3] = "PUBLIC";
+    PutPadlockMinimumRole2[PutPadlockMinimumRole2["FRIEND"] = 0] = "FRIEND";
+    PutPadlockMinimumRole2[PutPadlockMinimumRole2["WHITELIST"] = 1] = "WHITELIST";
+    PutPadlockMinimumRole2[PutPadlockMinimumRole2["LOVER"] = 2] = "LOVER";
+    PutPadlockMinimumRole2[PutPadlockMinimumRole2["OWNER"] = 4] = "OWNER";
+    return PutPadlockMinimumRole2;
+  })(PutPadlockMinimumRole || {});
   var KeyHolderMinimumRole = /* @__PURE__ */ ((KeyHolderMinimumRole2) => {
     KeyHolderMinimumRole2[KeyHolderMinimumRole2["EVERYONE_EXCEPT_WEARER"] = 0] = "EVERYONE_EXCEPT_WEARER";
     KeyHolderMinimumRole2[KeyHolderMinimumRole2["FRIEND"] = 4] = "FRIEND";
@@ -13499,11 +13082,635 @@ One of mods you are using is using an old version of SDK. It will work for now b
     });
   }
 
+  // src/modules/remoteControl.ts
+  var remoteControlIsInteracting = false;
+  var remoteControlTargetMemberNumber = null;
+  var remoteControlTargetOnlineId = null;
+  var remoteControlSandboxCharacter = null;
+  var remoteControlNewDeviousPadlockGroups = /* @__PURE__ */ new Set();
+  var getRemoteControlTargetMemberNumber = () => remoteControlTargetMemberNumber;
+  var markRemoteControlDeviousPadlock = (groupName) => {
+    remoteControlNewDeviousPadlockGroups.add(groupName);
+  };
+  var unmarkRemoteControlDeviousPadlock = (groupName) => {
+    remoteControlNewDeviousPadlockGroups.delete(groupName);
+  };
+  var setRemoteControlIsInteracting = (value) => {
+    remoteControlIsInteracting = value;
+    if (!value) {
+      remoteControlTargetMemberNumber = null;
+      remoteControlTargetOnlineId = null;
+      remoteControlNewDeviousPadlockGroups.clear();
+      if (remoteControlSandboxCharacter) {
+        try {
+          if (typeof CharacterDelete === "function") {
+            CharacterDelete(remoteControlSandboxCharacter);
+          }
+        } catch {
+        }
+        remoteControlSandboxCharacter = null;
+      }
+    }
+  };
+  var remoteControlControllers = [];
+  var isSendingRemoteControlUpdate = false;
+  var RemoteConnectMinimumRole = /* @__PURE__ */ ((RemoteConnectMinimumRole2) => {
+    RemoteConnectMinimumRole2[RemoteConnectMinimumRole2["FRIEND"] = 0] = "FRIEND";
+    RemoteConnectMinimumRole2[RemoteConnectMinimumRole2["WHITELIST"] = 1] = "WHITELIST";
+    RemoteConnectMinimumRole2[RemoteConnectMinimumRole2["LOVER"] = 2] = "LOVER";
+    RemoteConnectMinimumRole2[RemoteConnectMinimumRole2["OWNER"] = 3] = "OWNER";
+    return RemoteConnectMinimumRole2;
+  })(RemoteConnectMinimumRole || {});
+  function snapshotItemSlots(character) {
+    const map = /* @__PURE__ */ new Map();
+    if (!character || !Array.isArray(character.Appearance)) return map;
+    for (const item of character.Appearance) {
+      const group = item?.Asset?.Group;
+      if (!group || !group.IsItem()) continue;
+      map.set(group.Name, {
+        assetName: item.Asset.Name,
+        displayName: smartGetItemName(item),
+        signature: JSON.stringify({
+          name: item.Asset.Name,
+          color: item.Color ?? null,
+          property: ItemPropertiesCompress(item) ?? null,
+          craft: item.Craft ?? null
+        })
+      });
+    }
+    return map;
+  }
+  function formatItemSummaryList(names, maxItems = 4) {
+    if (names.length <= maxItems) return names.join(", ");
+    return `${names.slice(0, maxItems).join(", ")} (+${names.length - maxItems} more)`;
+  }
+  function buildRemoteChangeSummary(beforeItems, afterItems) {
+    const added = [];
+    const removed = [];
+    const changed = [];
+    for (const [groupName, after] of afterItems.entries()) {
+      const before = beforeItems.get(groupName);
+      if (!before) {
+        added.push(after.displayName);
+      } else if (before.assetName !== after.assetName) {
+        changed.push(after.displayName);
+      } else if (before.signature !== after.signature) {
+        changed.push(after.displayName);
+      }
+    }
+    for (const [groupName, before] of beforeItems.entries()) {
+      if (!afterItems.has(groupName)) {
+        removed.push(before.displayName);
+      }
+    }
+    const parts = [];
+    if (added.length > 0) parts.push(`added ${formatItemSummaryList(added)}`);
+    if (removed.length > 0) parts.push(`removed ${formatItemSummaryList(removed)}`);
+    if (changed.length > 0) parts.push(`changed ${formatItemSummaryList(changed)}`);
+    return parts.join("; ");
+  }
+  function hasPermissionForRemoteControl(targetId) {
+    const immersive = isImmersiveModeEnabled();
+    if (!immersive && !modStorage.remoteControl.state) return false;
+    const effectiveRole = immersive ? mapPutMinimumRoleToRemoteRole(modStorage.deviousPadlock?.putMinimumRole) : modStorage.remoteControl.connectMinimumRole;
+    if (effectiveRole === 1 /* WHITELIST */) {
+      return Player.IsLoverOfMemberNumber(targetId) || Player.IsOwnedByMemberNumber(targetId) || Player.WhiteList.includes(targetId);
+    }
+    if (effectiveRole === 2 /* LOVER */) {
+      return Player.IsLoverOfMemberNumber(targetId) || Player.IsOwnedByMemberNumber(targetId);
+    }
+    if (effectiveRole === 3 /* OWNER */) {
+      return Player.IsOwnedByMemberNumber(targetId);
+    }
+    return Player.FriendList.includes(targetId) || Player.WhiteList.includes(targetId) || Player.IsLoverOfMemberNumber(targetId) || Player.IsOwnedByMemberNumber(targetId);
+  }
+  function resolveSafeOnlineId(memberNumber, preferredId) {
+    if (typeof preferredId === "string" && preferredId.trim() !== "") {
+      return preferredId;
+    }
+    if (typeof preferredId === "number" && Number.isFinite(preferredId)) {
+      return String(preferredId);
+    }
+    if (Array.isArray(ChatRoomCharacter)) {
+      const roomChar = ChatRoomCharacter.find((ch) => ch.MemberNumber === memberNumber);
+      if (roomChar && typeof roomChar.OnlineID === "string" && roomChar.OnlineID.trim() !== "") {
+        return roomChar.OnlineID;
+      }
+    }
+    return `DOGS_RC_${memberNumber}`;
+  }
+  function sendSafeRemoteControlLocalNotice(senderName, senderNumber, suffixText) {
+    const safeName = typeof senderName === "string" && senderName.trim() !== "" ? senderName : "Unknown";
+    const paragraph = document.createElement("p");
+    paragraph.style.margin = "0";
+    const bold = document.createElement("b");
+    bold.textContent = `${safeName} (${senderNumber})`;
+    paragraph.appendChild(bold);
+    paragraph.appendChild(document.createTextNode(suffixText));
+    messagesManager.sendLocal(paragraph);
+  }
+  function loadRemoteControl() {
+    messagesManager.onRequest("remoteControlConnect", (data, sender, senderName) => {
+      const senderNumber = typeof sender === "number" ? sender : sender.MemberNumber;
+      if (!hasPermissionForRemoteControl(senderNumber)) {
+        return {
+          rejectReason: `You don't fit minimum role`
+        };
+      }
+      if (!ServerPlayerIsInChatRoom()) {
+        return {
+          rejectReason: "Target player is not in chat room right now"
+        };
+      }
+      if (!remoteControlControllers.includes(senderNumber)) {
+        remoteControlControllers.push(senderNumber);
+      }
+      sendSafeRemoteControlLocalNotice(senderName, senderNumber, " remotely connected to you.");
+      const pb = typeof ServerPackItemPermissions === "function" ? ServerPackItemPermissions(Player.PermissionItems) : { BlockItems: {}, LimitedItems: {} };
+      return {
+        bundle: {
+          ID: resolveSafeOnlineId(Player.MemberNumber, Player.OnlineID),
+          Name: Player.Name,
+          ActivePose: Player.ActivePose,
+          ArousalSettings: Player.ArousalSettings,
+          AssetFamily: Player.AssetFamily,
+          BlackList: Player.BlackList,
+          BlockItems: pb.BlockItems,
+          Creation: Player.Creation,
+          Description: Player.Description,
+          Difficulty: Player.Difficulty,
+          FavoriteItems: {},
+          Game: {},
+          Inventory: {},
+          LimitedItems: pb.LimitedItems,
+          ItemPermission: Player.AllowedInteractions,
+          AllowedInteractions: Player.AllowedInteractions,
+          Lovership: Player.Lovership,
+          LabelColor: Player.LabelColor,
+          MemberNumber: Player.MemberNumber,
+          Nickname: Player.Nickname,
+          OnlineSharedSettings: Player.OnlineSharedSettings,
+          Owner: Player.Owner,
+          Ownership: Player.Ownership,
+          Reputation: Player.Reputation,
+          Title: Player.Title,
+          WhiteList: Player.WhiteList.includes(senderNumber) ? [senderNumber] : [],
+          Appearance: ServerAppearanceBundle(Player.Appearance)
+        },
+        dogsStorage: buildPublicSyncStorage()
+      };
+    });
+    messagesManager.onRequest("remoteControlUpdate", (data, sender, senderName) => {
+      const senderNumber = typeof sender === "number" ? sender : sender.MemberNumber;
+      if (!hasPermissionForRemoteControl(senderNumber) || !remoteControlControllers.includes(senderNumber) || !data?.bundle) {
+        return {
+          wasChanged: false
+        };
+      }
+      const beforeFullBundle = JSON.stringify(ServerAppearanceBundle(Player.Appearance));
+      const beforeItems = snapshotItemSlots(Player);
+      const newDeviousPadlockGroups = Array.isArray(data.newDeviousPadlockGroups) ? data.newDeviousPadlockGroups.filter((g) => typeof g === "string") : [];
+      applyRemoteControlAppearanceUpdate(senderNumber, data.bundle, newDeviousPadlockGroups);
+      const afterFullBundle = JSON.stringify(ServerAppearanceBundle(Player.Appearance));
+      const afterItems = snapshotItemSlots(Player);
+      const summary = buildRemoteChangeSummary(beforeItems, afterItems);
+      const appearanceActuallyChanged = beforeFullBundle !== afterFullBundle;
+      const shouldNotifyOthers = isImmersiveModeEnabled() || (modStorage.remoteControl.notifyOthers ?? true);
+      if (appearanceActuallyChanged) {
+        if (summary) {
+          sendSafeRemoteControlLocalNotice(
+            senderName,
+            senderNumber,
+            ` remotely updated your appearance (${summary}).`
+          );
+          if (shouldNotifyOthers) {
+            messagesManager.sendAction(`${getNickname(Player)}'s appearance was remotely changed (${summary})`);
+          }
+        } else {
+          sendSafeRemoteControlLocalNotice(
+            senderName,
+            senderNumber,
+            " remotely changed your appearance."
+          );
+          if (shouldNotifyOthers) {
+            messagesManager.sendAction(`${getNickname(Player)}'s appearance was remotely changed`);
+          }
+        }
+      }
+      const controllerIndex = remoteControlControllers.indexOf(senderNumber);
+      if (controllerIndex !== -1) {
+        remoteControlControllers.splice(controllerIndex, 1);
+      }
+      return {
+        wasChanged: true
+      };
+    });
+    safeHookOptional("ServerSend", HookPriority.OVERRIDE_BEHAVIOR, (args, next) => {
+      if (remoteControlIsInteracting && remoteControlTargetMemberNumber !== null) {
+        const [command, data] = args;
+        if (CommonIsObject(data)) {
+          const payload = data;
+          if (command === "ChatRoomCharacterItemUpdate" && payload.Target === remoteControlTargetMemberNumber) {
+            return;
+          }
+          if (command === "ChatRoomCharacterUpdate" && (payload.MemberNumber === remoteControlTargetMemberNumber || remoteControlTargetOnlineId !== null && payload.ID === remoteControlTargetOnlineId)) {
+            return;
+          }
+          if (command === "ChatRoomChat" && (payload.Type === "Action" || payload.Type === "Activity")) {
+            const dict = Array.isArray(payload.Dictionary) ? payload.Dictionary : [];
+            const mentionsRemoteTarget = dict.some((entry) => {
+              if (!CommonIsObject(entry)) return false;
+              const rec = entry;
+              return rec.MemberNumber === remoteControlTargetMemberNumber || rec.TargetCharacter === remoteControlTargetMemberNumber || rec.DestinationCharacter === remoteControlTargetMemberNumber;
+            });
+            const mentionsSelfAsTarget = dict.some((entry) => {
+              if (!CommonIsObject(entry)) return false;
+              const rec = entry;
+              return rec.TargetCharacter === Player.MemberNumber || rec.DestinationCharacter === Player.MemberNumber || (rec.Tag === "DestinationCharacter" || rec.Tag === "DestinationCharacterName" || rec.Tag === "TargetCharacter" || rec.Tag === "TargetCharacterName") && rec.MemberNumber === Player.MemberNumber;
+            });
+            if (mentionsRemoteTarget || CurrentCharacter?.MemberNumber === remoteControlTargetMemberNumber && !mentionsSelfAsTarget) {
+              return;
+            }
+          }
+        }
+      }
+      return next(args);
+    });
+    safeHookOptional("DialogMenuButtonBuild", HookPriority.ADD_BEHAVIOR, (args, next) => {
+      next(args);
+      if (remoteControlIsInteracting && Array.isArray(DialogMenuButton)) {
+        DialogMenuButton = DialogMenuButton.filter((btn) => btn !== "Activity");
+      }
+    });
+    safeHookOptional("DialogLeave", HookPriority.ADD_BEHAVIOR, (args, next) => {
+      if (remoteControlIsInteracting) {
+        return DialogLeaveFocusItem();
+      }
+      return next(args);
+    });
+    safeHookOptional("DialogMenuBack", HookPriority.ADD_BEHAVIOR, async (args, next) => {
+      const C = CurrentCharacter;
+      if (remoteControlIsInteracting && C) {
+        if (DialogFocusItem) {
+          return next(args);
+        }
+        if (isSendingRemoteControlUpdate) return;
+        isSendingRemoteControlUpdate = true;
+        const toastId = toastsManager.spinner({
+          title: "Updating appearance...",
+          message: `Member number: ${C.MemberNumber}`
+        });
+        try {
+          const response = await messagesManager.sendRequest({
+            type: "beep",
+            message: "remoteControlUpdate",
+            data: {
+              bundle: ServerAppearanceBundle(C.Appearance),
+              newDeviousPadlockGroups: [...remoteControlNewDeviousPadlockGroups]
+            },
+            target: C.MemberNumber
+          });
+          toastsManager.removeSpinner(toastId);
+          setRemoteControlIsInteracting(false);
+          DialogLeave();
+          if (response.isError) {
+            return toastsManager.error({
+              message: "Your changes weren't applied",
+              duration: 5e3
+            });
+          }
+          if (response.data?.wasChanged) {
+            toastsManager.success({
+              message: "Your changes were applied",
+              duration: 5e3
+            });
+          } else {
+            toastsManager.error({
+              message: "Your changes weren't applied",
+              duration: 5e3
+            });
+          }
+        } catch (error) {
+          logger.error("Failed to send remoteControlUpdate:", error);
+          toastsManager.removeSpinner(toastId);
+          setRemoteControlIsInteracting(false);
+          DialogLeave();
+          toastsManager.error({
+            message: "Your changes weren't applied",
+            duration: 5e3
+          });
+        } finally {
+          isSendingRemoteControlUpdate = false;
+        }
+        return;
+      }
+      return next(args);
+    });
+    safeHookOptional("DialogDraw", HookPriority.OBSERVE, (args, next) => {
+      if (!remoteControlIsInteracting || !CurrentCharacter) return next(args);
+      next(args);
+      const ctx = CurrentCharacter.Canvas?.getContext("2d");
+      const blinkCtx = CurrentCharacter.CanvasBlink?.getContext("2d");
+      if (ctx) ctx.globalAlpha = 1;
+      if (blinkCtx) blinkCtx.globalAlpha = 1;
+    });
+    CommandCombine({
+      Tag: "connect",
+      Description: "Remotely connect to target player using DOGS remote control",
+      Action: async (argumentsString, message, args) => {
+        const targetNumber = parseInt(args[0], 10);
+        if (!targetNumber) {
+          const usageNotice = document.createElement("p");
+          usageNotice.style.margin = "0";
+          usageNotice.textContent = "Example: /connect <member number>";
+          return messagesManager.sendLocal(usageNotice);
+        }
+        if (targetNumber === Player.MemberNumber) {
+          return toastsManager.error({
+            title: "Invalid target",
+            message: "You cannot remotely connect to yourself.",
+            duration: 4e3
+          });
+        }
+        const toastId = toastsManager.spinner({
+          title: "Connecting...",
+          message: `Member number: ${targetNumber}`
+        });
+        const response = await messagesManager.sendRequest({
+          type: "beep",
+          message: "remoteControlConnect",
+          target: targetNumber
+        });
+        toastsManager.removeSpinner(toastId);
+        if (response.isError) {
+          return toastsManager.error({
+            title: "Connection was not established",
+            message: "Something wrong happened... Maybe target player offline or not using DOGS?",
+            duration: 6e3
+          });
+        }
+        if (response.data?.rejectReason) {
+          const safeReason = sanitizePlainText(response.data.rejectReason, 200) || "Connection rejected.";
+          return toastsManager.error({
+            title: "Connection rejected",
+            message: safeReason,
+            duration: 6e3
+          });
+        }
+        if (!response.data?.bundle) return;
+        if (!ServerPlayerIsInChatRoom()) return;
+        if (CurrentScreen !== "ChatRoom") CommonSetScreen("Online", "ChatRoom");
+        try {
+          if (remoteControlSandboxCharacter) {
+            try {
+              if (typeof CharacterDelete === "function") {
+                CharacterDelete(remoteControlSandboxCharacter);
+              }
+            } catch {
+            }
+            remoteControlSandboxCharacter = null;
+          }
+          const rawBundle = response.data.bundle;
+          const sandboxOnlineId = `DOGS_RC_${targetNumber}_${Date.now()}`;
+          const safeAppearance = Array.isArray(response.data.bundle.Appearance) ? response.data.bundle.Appearance : [];
+          const C = CharacterCreate(
+            response.data.bundle.AssetFamily ?? "Female3DCG",
+            CharacterType.ONLINE,
+            sandboxOnlineId
+          );
+          const charAny = C;
+          C.ID = sandboxOnlineId;
+          C.OnlineID = sandboxOnlineId;
+          C.MemberNumber = response.data.bundle.MemberNumber ?? targetNumber;
+          C.Name = response.data.bundle.Name ?? `Member ${targetNumber}`;
+          C.Nickname = response.data.bundle.Nickname ?? "";
+          C.Owner = response.data.bundle.Owner ?? "";
+          C.Ownership = response.data.bundle.Ownership ?? null;
+          C.Lovership = Array.isArray(response.data.bundle.Lovership) ? response.data.bundle.Lovership : [];
+          C.WhiteList = Array.isArray(response.data.bundle.WhiteList) ? response.data.bundle.WhiteList : [];
+          C.BlackList = Array.isArray(response.data.bundle.BlackList) ? response.data.bundle.BlackList : [];
+          C.AllowedInteractions = response.data.bundle.AllowedInteractions ?? response.data.bundle.ItemPermission ?? 0;
+          charAny.ItemPermission = response.data.bundle.ItemPermission ?? C.AllowedInteractions;
+          C.OnlineSharedSettings = response.data.bundle.OnlineSharedSettings;
+          C.LabelColor = response.data.bundle.LabelColor;
+          C.Title = response.data.bundle.Title;
+          C.Difficulty = response.data.bundle.Difficulty;
+          C.ArousalSettings = response.data.bundle.ArousalSettings;
+          C.Description = response.data.bundle.Description ?? "";
+          C.Creation = response.data.bundle.Creation;
+          C.Reputation = Array.isArray(response.data.bundle.Reputation) ? response.data.bundle.Reputation : [];
+          C.ActivePose = Array.isArray(response.data.bundle.ActivePose) ? [...response.data.bundle.ActivePose] : [];
+          charAny.BlockItems = rawBundle.BlockItems ?? {};
+          charAny.LimitedItems = rawBundle.LimitedItems ?? {};
+          charAny.FavoriteItems = {};
+          charAny.Inventory = [];
+          const unpackPermissionsFn = window.ServerUnpackItemPermissions;
+          if (typeof unpackPermissionsFn === "function") {
+            try {
+              const unpacked = unpackPermissionsFn(rawBundle.BlockItems, rawBundle.LimitedItems);
+              if (CommonIsObject(unpacked)) {
+                charAny.PermissionItems = unpacked;
+              }
+            } catch {
+            }
+          }
+          ServerAppearanceLoadFromBundle(C, C.AssetFamily, safeAppearance, targetNumber);
+          const sanitizedDogsStorage = sanitizeIncomingModStorage(response.data.dogsStorage);
+          if (sanitizedDogsStorage) {
+            C.DOGS = sanitizedDogsStorage;
+            applyReceivedLockFlags(C, sanitizedDogsStorage);
+          }
+          CharacterRefresh(C, false);
+          if (typeof CharacterAppearanceBuildCanvas === "function") {
+            CharacterAppearanceBuildCanvas(C);
+          }
+          remoteControlSandboxCharacter = C;
+          remoteControlTargetMemberNumber = targetNumber;
+          remoteControlTargetOnlineId = sandboxOnlineId;
+          remoteControlNewDeviousPadlockGroups.clear();
+          setRemoteControlIsInteracting(true);
+          ChatRoomFocusCharacter(C);
+        } catch (error) {
+          logger.error("Failed to open remote control session:", error);
+          setRemoteControlIsInteracting(false);
+          toastsManager.error({
+            title: "Remote Control Error",
+            message: "Could not load remote character appearance.",
+            duration: 6e3
+          });
+        }
+      }
+    });
+  }
+
   // src/modules/storage.ts
   var modStorage;
   var VALID_MINIMUM_ROLES = new Set(
     Object.values(KeyHolderMinimumRole).filter((value) => typeof value === "number")
   );
+  var FORBIDDEN_OBJECT_KEYS = /* @__PURE__ */ new Set(["__proto__", "constructor", "prototype"]);
+  var SAFE_GROUP_NAME_PATTERN = /^[A-Za-z0-9_]{1,64}$/;
+  var SHA256_HEX_PATTERN = /^[a-f0-9]{64}$/i;
+  var MAX_NOTE_LENGTH = 5e3;
+  var MAX_PROFILE_NAME_LENGTH = 60;
+  function sanitizePlainText(value, maxLength = 200) {
+    if (typeof value !== "string") return "";
+    return value.replace(/[\u0000-\u001F\u007F]/g, "").replace(/[<>&"']/g, "").trim().slice(0, maxLength);
+  }
+  function isValidItemGroupName(name) {
+    if (typeof name !== "string") return false;
+    if (FORBIDDEN_OBJECT_KEYS.has(name) || !SAFE_GROUP_NAME_PATTERN.test(name)) return false;
+    if (typeof AssetGroupGet === "function") {
+      const group = AssetGroupGet("Female3DCG", name);
+      return Boolean(group && group.IsItem());
+    }
+    return true;
+  }
+  function sanitizeIsoDateString(value) {
+    if (typeof value !== "string") return void 0;
+    const trimmed = value.trim();
+    if (!trimmed || trimmed.length > 64) return void 0;
+    const parsed = new Date(trimmed);
+    if (Number.isNaN(parsed.getTime())) return void 0;
+    return parsed.toISOString();
+  }
+  function sanitizePositiveIntArray(value) {
+    if (!Array.isArray(value)) return void 0;
+    const unique = /* @__PURE__ */ new Set();
+    for (const raw of value) {
+      if (typeof raw === "number" && Number.isInteger(raw) && raw >= 0) {
+        unique.add(raw);
+        if (unique.size >= 200) break;
+      }
+    }
+    return unique.size > 0 ? [...unique] : void 0;
+  }
+  function sanitizeIncomingCombination(raw) {
+    if (!raw || typeof raw !== "object") return void 0;
+    const rec = raw;
+    const type2 = rec.type === "PIN-Code" || rec.type === "password" ? rec.type : void 0;
+    const hash = typeof rec.hash === "string" && SHA256_HEX_PATTERN.test(rec.hash.trim()) ? rec.hash.trim().toLowerCase() : void 0;
+    if (!type2 || !hash) return void 0;
+    return { type: type2, hash };
+  }
+  function sanitizeIncomingSyncableFields(raw) {
+    const clean = {};
+    const baseLock = normalizeBasePadlock(raw.baseLock);
+    if (baseLock) clean.baseLock = baseLock;
+    if (typeof raw.minimumRole === "number" && Number.isInteger(raw.minimumRole) && VALID_MINIMUM_ROLES.has(raw.minimumRole)) {
+      clean.minimumRole = raw.minimumRole;
+    }
+    const memberNumbers = sanitizePositiveIntArray(raw.memberNumbers);
+    if (memberNumbers) clean.memberNumbers = memberNumbers;
+    if (typeof raw.note === "string" && raw.note.length > 0) {
+      clean.note = raw.note.slice(0, MAX_NOTE_LENGTH);
+    }
+    if (raw.preventCheatCommands === true) clean.preventCheatCommands = true;
+    if (raw.preventCheatButtons === true) clean.preventCheatButtons = true;
+    const unlockTime = sanitizeIsoDateString(raw.unlockTime);
+    if (unlockTime) clean.unlockTime = unlockTime;
+    if (raw.removeItemOnTimerExpire === true) clean.removeItemOnTimerExpire = true;
+    const combination = sanitizeIncomingCombination(raw.combination);
+    if (combination) clean.combination = combination;
+    if (typeof raw.combinationHint === "string" && raw.combinationHint.trim().length > 0) {
+      clean.combinationHint = raw.combinationHint.replace(/\r\n/g, "\n").trim().slice(0, MAX_COMBINATION_HINT_LENGTH);
+    }
+    if (raw.multiStepUnlock === true) clean.multiStepUnlock = true;
+    return clean;
+  }
+  function sanitizeIncomingModStorage(rawStorage) {
+    if (!rawStorage || typeof rawStorage !== "object" || Array.isArray(rawStorage)) {
+      return null;
+    }
+    const src = rawStorage;
+    const validRemoteRoles = new Set(
+      Object.values(RemoteConnectMinimumRole).filter((v) => typeof v === "number")
+    );
+    const validPutRoles = new Set(
+      Object.values(PutPadlockMinimumRole).filter((v) => typeof v === "number")
+    );
+    const cleanRemoteControl = {};
+    if (src.remoteControl && typeof src.remoteControl === "object" && !Array.isArray(src.remoteControl)) {
+      const rc = src.remoteControl;
+      if (typeof rc.state === "boolean") cleanRemoteControl.state = rc.state;
+      if (typeof rc.notifyOthers === "boolean") cleanRemoteControl.notifyOthers = rc.notifyOthers;
+      if (typeof rc.connectMinimumRole === "number" && validRemoteRoles.has(rc.connectMinimumRole)) {
+        cleanRemoteControl.connectMinimumRole = rc.connectMinimumRole;
+      }
+    }
+    const cleanDeviousPadlock = {};
+    if (src.deviousPadlock && typeof src.deviousPadlock === "object" && !Array.isArray(src.deviousPadlock)) {
+      const dp = src.deviousPadlock;
+      if (typeof dp.state === "boolean") cleanDeviousPadlock.state = dp.state;
+      if (typeof dp.immersive === "boolean") cleanDeviousPadlock.immersive = dp.immersive;
+      if (typeof dp.putMinimumRole === "number" && validPutRoles.has(dp.putMinimumRole)) {
+        cleanDeviousPadlock.putMinimumRole = dp.putMinimumRole;
+      }
+      if (dp.itemGroups && typeof dp.itemGroups === "object" && !Array.isArray(dp.itemGroups)) {
+        const rawGroups = dp.itemGroups;
+        const cleanItemGroups = {};
+        let count = 0;
+        for (const key of Object.keys(rawGroups)) {
+          if (count >= 100) break;
+          if (!isValidItemGroupName(key)) continue;
+          const rawEntry = rawGroups[key];
+          if (!rawEntry || typeof rawEntry !== "object" || Array.isArray(rawEntry)) continue;
+          const entry = rawEntry;
+          if (typeof entry.owner !== "number" || !Number.isInteger(entry.owner) || entry.owner < 0) {
+            continue;
+          }
+          const rawItem = entry.item;
+          if (!rawItem || typeof rawItem !== "object" || Array.isArray(rawItem)) continue;
+          const rawItemName = rawItem.name;
+          if (typeof rawItemName !== "string" || rawItemName.trim() === "") continue;
+          const cleanItemName = sanitizePlainText(rawItemName, 128);
+          if (!cleanItemName) continue;
+          const syncable = sanitizeIncomingSyncableFields(entry);
+          const cleanEntry = {
+            ...syncable,
+            item: { name: cleanItemName },
+            owner: entry.owner
+          };
+          if (entry.lockTag === HONEST_LOCK_MARKER) {
+            cleanEntry.lockTag = HONEST_LOCK_MARKER;
+          }
+          const lockedAt = sanitizeIsoDateString(entry.lockedAt);
+          if (lockedAt) {
+            cleanEntry.lockedAt = lockedAt;
+          }
+          cleanItemGroups[key] = cleanEntry;
+          count++;
+        }
+        if (count > 0) {
+          cleanDeviousPadlock.itemGroups = cleanItemGroups;
+        }
+      }
+      if (Array.isArray(dp.synced)) {
+        const cleanSynced = [];
+        for (const rawSync of dp.synced.slice(0, 50)) {
+          if (!rawSync || typeof rawSync !== "object" || Array.isArray(rawSync)) continue;
+          const syncRec = rawSync;
+          if (!Array.isArray(syncRec.groupNames)) continue;
+          const validGroups = [...new Set(syncRec.groupNames.filter(isValidItemGroupName))];
+          if (validGroups.length === 0) continue;
+          cleanSynced.push({
+            ...sanitizeIncomingSyncableFields(syncRec),
+            groupNames: validGroups
+          });
+        }
+        if (cleanSynced.length > 0) {
+          cleanDeviousPadlock.synced = cleanSynced;
+        }
+      }
+    }
+    const cleanVersion = sanitizePlainText(src.version, 48) || "Unknown";
+    return {
+      version: cleanVersion,
+      remoteControl: cleanRemoteControl,
+      deviousPadlock: cleanDeviousPadlock,
+      misc: {}
+    };
+  }
   function normalizeBasePadlock(value) {
     if (typeof value !== "string") return void 0;
     if (Object.values(BasePadlock).includes(value)) {
@@ -13622,14 +13829,15 @@ One of mods you are using is using an old version of SDK. It will work for now b
       });
     }
     messagesManager.onPacket("syncStorage", (data, sender) => {
-      if (!data?.storage || typeof data.storage !== "object") return;
+      const sanitized = sanitizeIncomingModStorage(data?.storage);
+      if (!sanitized) return;
       if (!sender.DOGS) {
         messagesManager.sendPacket("syncStorage", {
           storage: buildPublicSyncStorage()
         }, sender.MemberNumber);
       }
-      sender.DOGS = data.storage;
-      applyReceivedLockFlags(sender, data.storage);
+      sender.DOGS = sanitized;
+      applyReceivedLockFlags(sender, sanitized);
     });
     safeHookOptional("ChatRoomSync", HookPriority.OBSERVE, (args, next) => {
       const ret = next(args);
@@ -13671,11 +13879,12 @@ One of mods you are using is using an old version of SDK. It will work for now b
       });
     }
     if (Array.isArray(modStorage.deviousPadlock.profiles)) {
-      modStorage.deviousPadlock.profiles.forEach((profile) => {
+      modStorage.deviousPadlock.profiles.forEach((profile, index) => {
         const legacyBlockedCommands = profile.blockedCommands;
         if (Array.isArray(legacyBlockedCommands)) {
           delete profile.blockedCommands;
         }
+        profile.name = sanitizePlainText(profile.name, MAX_PROFILE_NAME_LENGTH) || `Profile ${index + 1}`;
         migrateLegacyPadlockConfig(profile);
       });
     }
@@ -14041,6 +14250,14 @@ One of mods you are using is using an old version of SDK. It will work for now b
 
   // src/modules/changelog.ts
   var CHANGELOG_ENTRIES = [
+    {
+      title: "Experimental 1.06 (Security Update)",
+      items: [
+        "SECURITY UPDATE: Fixed multiple XSS vulnerabilities inherited from legacy DOGS code by strictly validating and sanitizing incoming syncStorage & Remote Control payloads, padlock owner/profile fields, and update-checker version strings.",
+        "Switched all local Remote Control chat notifications to safe plain-text DOM nodes so untrusted nicknames or crafted item names can never be parsed as HTML.",
+        "Heads-up: Because this security hotfix was rolled out quickly to keep everyone safe, minor unexpected bugs may occur \u2014 please report anything unusual so we can fix it right away."
+      ]
+    },
     {
       title: "Experimental 1.05",
       items: [
@@ -14595,7 +14812,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
     return isBetaBuild ? "https://adyaaagni.github.io/Devious-Obligate-Great-Stuff/beta/version.json" : "https://adyaaagni.github.io/Devious-Obligate-Great-Stuff/version.json";
   }
   function parseExperimentalVersion(rawVersion) {
-    const match = /experimental\s+(\d+)\.(\d+)(?:-(beta))?/i.exec(rawVersion.trim());
+    const match = /^experimental\s+(\d{1,3})\.(\d{1,4})(?:-(beta))?$/i.exec(rawVersion.trim());
     if (!match) return null;
     const major = Number.parseInt(match[1], 10);
     const minor = Number.parseInt(match[2], 10);
@@ -14615,12 +14832,14 @@ One of mods you are using is using an old version of SDK. It will work for now b
     return local.isBeta && !remote.isBeta;
   }
   function notifyUpdateAvailable(remoteVersion) {
-    if (lastNotifiedVersion === remoteVersion) return;
-    lastNotifiedVersion = remoteVersion;
+    const safeRemoteVersion = parseExperimentalVersion(remoteVersion) ? remoteVersion.trim() : null;
+    if (!safeRemoteVersion) return;
+    if (lastNotifiedVersion === safeRemoteVersion) return;
+    lastNotifiedVersion = safeRemoteVersion;
     try {
       toastsManager.success({
         title: "DOGS Update Available",
-        message: `${remoteVersion} is now live! Reload Bondage Club (F5) when convenient.`,
+        message: `${safeRemoteVersion} is now live! Reload Bondage Club (F5) when convenient.`,
         duration: 8e3
       });
     } catch (error) {
@@ -14632,7 +14851,7 @@ One of mods you are using is using an old version of SDK. It will work for now b
         notice.style.margin = "0";
         notice.style.color = "#92400e";
         notice.style.fontWeight = "bold";
-        notice.textContent = `DOGS Update Available: ${remoteVersion} is now live (you are currently on ${MOD_VERSION}). Please reload Bondage Club (F5) when convenient to update.`;
+        notice.textContent = `DOGS Update Available: ${safeRemoteVersion} is now live (you are currently on ${MOD_VERSION}). Please reload Bondage Club (F5) when convenient to update.`;
         messagesManager.sendLocal(notice);
       }
     } catch (error) {
